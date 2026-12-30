@@ -1,6 +1,8 @@
 package com.hisaabkitaab.app
 
 import android.app.Application
+import androidx.core.app.NotificationManagerCompat
+import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -27,9 +29,10 @@ class HisaabKitaabApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        // Keep Application.onCreate() sub-millisecond: move SharedPreferences warm-up,
-        // connectivity observer, notification channel setup, and OkHttp/TLS initialization off main thread.
+        // Keep Application.onCreate() sub-millisecond: move Keystore/SharedPreferences warm-up,
+        // legacy unencrypted HTTP cache cleanup, connectivity observer, and TLS setup off main thread.
         appScope.launch {
+            purgeLegacyHttpCache()
             networkMonitor.start()
             HisaabPushManager.ensureNotificationChannels(this@HisaabKitaabApp)
             sessionStore.warmUp()
@@ -38,9 +41,39 @@ class HisaabKitaabApp : Application(), ImageLoaderFactory {
         }
     }
 
+    /**
+     * Purges any legacy unencrypted OkHttp disk cache left over from pre-v1.2.7 installations.
+     */
+    private fun purgeLegacyHttpCache() {
+        runCatching {
+            val legacyDir = File(cacheDir, "http_cache")
+            if (legacyDir.exists()) legacyDir.deleteRecursively()
+        }
+    }
+
+    /**
+     * Thoroughly clears all local user data, tokens, encrypted offline caches, cached images,
+     * downloaded APK artifacts, and OS tray notifications on sign-out or session expiration.
+     */
+    fun clearAllUserData() {
+        sessionStore.clearAuth()
+        cacheStore.clearAll()
+        runCatching { NotificationManagerCompat.from(this).cancelAll() }
+        appScope.launch {
+            runCatching {
+                val loader = Coil.imageLoader(this@HisaabKitaabApp)
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
+            }
+            purgeLegacyHttpCache()
+            runCatching { File(cacheDir, "image_cache").deleteRecursively() }
+            runCatching { File(cacheDir, "updates").deleteRecursively() }
+        }
+    }
+
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
-            .okHttpClient { apiClient.httpClient }
+            .okHttpClient { apiClient.imageHttpClient }
             .allowRgb565(true) // Halves decoded RAM for opaque covers & avatars on older/low-RAM phones
             .bitmapFactoryMaxParallelism(2) // Keeps UI frames smooth on 4-core budget CPUs
             .memoryCache {

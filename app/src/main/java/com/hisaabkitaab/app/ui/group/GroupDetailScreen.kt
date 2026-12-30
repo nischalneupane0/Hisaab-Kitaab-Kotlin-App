@@ -63,6 +63,7 @@ import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.CurrencyFormatter
 import com.hisaabkitaab.app.core.math.DebtSimplifier
 import com.hisaabkitaab.app.core.math.MemberBalance
+import com.hisaabkitaab.app.core.media.CoverImageCompressor
 import com.hisaabkitaab.app.data.local.CachedGroupBundle
 import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.model.*
@@ -75,7 +76,6 @@ import com.hisaabkitaab.app.ui.components.ToastKind
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import com.hisaabkitaab.app.ui.components.*
-import com.hisaabkitaab.app.ui.dashboard.compressCoverUri
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.JetBrainsMonoFamily
 import com.hisaabkitaab.app.ui.theme.LocalCalendarSystem
@@ -692,7 +692,7 @@ fun GroupDetailScreen(
                             val coverReq = remember(coverUrl) {
                                 ImageRequest.Builder(context)
                                     .data(coverUrl)
-                                    .size(1080, 560)
+                                    .size(CoverImageCompressor.PRIMARY_WIDTH, CoverImageCompressor.PRIMARY_HEIGHT)
                                     .crossfade(false)
                                     .build()
                             }
@@ -702,7 +702,7 @@ fun GroupDetailScreen(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(188.dp)
+                                    .aspectRatio(CoverImageCompressor.COVER_ASPECT_RATIO)
                                     .background(hk.cardAlt),
                             )
                         } else {

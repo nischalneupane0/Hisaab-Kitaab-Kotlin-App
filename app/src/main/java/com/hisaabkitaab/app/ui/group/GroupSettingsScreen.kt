@@ -35,6 +35,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.hisaabkitaab.app.core.media.CompressedCoverImage
+import com.hisaabkitaab.app.core.media.CoverImageCompressor
 import com.hisaabkitaab.app.data.local.CachedGroupBundle
 import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.model.GroupDetailResponse
@@ -147,12 +149,16 @@ fun GroupSettingsScreen(
         pendingCropUri = uri
     }
 
-    fun uploadCroppedCover(bytes: ByteArray) {
+    fun uploadCroppedCover(cover: CompressedCoverImage) {
         if (!requireOnline("change the cover photo")) return
         uploadingCover = true
         scope.launch {
             try {
-                api.uploadGroupCover(groupId, bytes, "image/jpeg")
+                val res = api.uploadGroupCover(groupId, cover.bytes, cover.mimeType)
+                // Immediately swap in the new cover URL so the banner refreshes seamlessly
+                detail = detail?.let { current ->
+                    current.copy(group = current.group.copy(coverUrl = res.coverUrl))
+                }
                 toast.show("Cover photo updated!", "Everyone in the group can now see it.", ToastKind.SUCCESS)
                 refreshGroup()
             } catch (e: Exception) {
@@ -357,7 +363,7 @@ fun GroupSettingsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(148.dp)
+                            .aspectRatio(CoverImageCompressor.COVER_ASPECT_RATIO)
                             .background(
                                 Brush.linearGradient(
                                     listOf(Color(0xFF981926), Color(0xFF6B101A), Color(0xFF3A060D))
@@ -447,10 +453,31 @@ fun GroupSettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.45f)),
+                                    .background(Color.Black.copy(alpha = 0.52f)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(30.dp),
+                                    )
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(999.dp),
+                                    ) {
+                                        Text(
+                                            text = if (uploadingCover) "Uploading cover..." else "Removing cover...",
+                                            color = Color.White,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -481,12 +508,20 @@ fun GroupSettingsScreen(
                             contentPadding = PaddingValues(vertical = 9.dp, horizontal = 12.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(
-                                Icons.Rounded.PhotoCamera,
-                                contentDescription = null,
-                                tint = hk.crimsonText,
-                                modifier = Modifier.size(16.dp),
-                            )
+                            if (uploadingCover) {
+                                CircularProgressIndicator(
+                                    color = hk.crimsonText,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.PhotoCamera,
+                                    contentDescription = null,
+                                    tint = hk.crimsonText,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = when {
@@ -919,9 +954,9 @@ fun GroupSettingsScreen(
             imageUri = cropUri,
             confirmLabel = "Upload Cover",
             onDismiss = { pendingCropUri = null },
-            onCropped = { bytes ->
+            onCropped = { compressed ->
                 pendingCropUri = null
-                uploadCroppedCover(bytes)
+                uploadCroppedCover(compressed)
             },
         )
     }

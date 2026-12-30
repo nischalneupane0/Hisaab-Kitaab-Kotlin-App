@@ -3,10 +3,7 @@ package com.hisaabkitaab.app.ui.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas as AndroidCanvas
 import android.graphics.ImageDecoder
-import android.graphics.Paint
-import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
@@ -46,29 +43,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.hisaabkitaab.app.core.media.CompressedCoverImage
+import com.hisaabkitaab.app.core.media.CoverImageCompressor
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private const val COVER_OUTPUT_WIDTH = 1200
-private const val COVER_OUTPUT_HEIGHT = 450
-private const val COVER_ASPECT_RATIO = COVER_OUTPUT_WIDTH.toFloat() / COVER_OUTPUT_HEIGHT.toFloat()
-private const val MAX_COVER_UPLOAD_BYTES = 540 * 1024
-
 /**
  * Interactive pinch-to-zoom & drag-to-pan cover photo cropper matching the exact
- * 1200x450 (8:3) Hisaab Kitaab group banner ratio.
+ * 8:3 Hisaab Kitaab group banner ratio, backed by [CoverImageCompressor].
  */
 @Composable
 fun CoverCropDialog(
     imageUri: Uri,
     confirmLabel: String = "Use Cover",
     onDismiss: () -> Unit,
-    onCropped: (ByteArray) -> Unit,
+    onCropped: (CompressedCoverImage) -> Unit,
 ) {
     val hk = LocalHisaabColors.current
     val context = LocalContext.current
@@ -95,8 +88,9 @@ fun CoverCropDialog(
 
     val horizontalInsetPx = with(LocalDensity.current) { 14.dp.toPx() }
     val cropWidthPx = (stageSize.width - horizontalInsetPx * 2f).coerceAtLeast(1f)
-    val cropHeightPx = (cropWidthPx / COVER_ASPECT_RATIO).coerceAtMost((stageSize.height - horizontalInsetPx * 2f).coerceAtLeast(1f))
-    val effectiveCropWidthPx = cropHeightPx * COVER_ASPECT_RATIO
+    val cropHeightPx = (cropWidthPx / CoverImageCompressor.COVER_ASPECT_RATIO)
+        .coerceAtMost((stageSize.height - horizontalInsetPx * 2f).coerceAtLeast(1f))
+    val effectiveCropWidthPx = cropHeightPx * CoverImageCompressor.COVER_ASPECT_RATIO
 
     val bmp = sourceBitmap
     val baseScale = if (bmp != null && effectiveCropWidthPx > 1f && cropHeightPx > 1f) {
@@ -191,7 +185,7 @@ fun CoverCropDialog(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(290.dp)
+                        .height(300.dp)
                         .background(Color(0xFF100E0E))
                         .clipToBounds()
                         .onSizeChanged { stageSize = it }
@@ -218,7 +212,7 @@ fun CoverCropDialog(
                                 modifier = Modifier.padding(20.dp),
                             )
                         }
-                        bmp == null -> {
+                        bmp == null || stageSize.width == 0 || stageSize.height == 0 -> {
                             CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
                         }
                         else -> {
@@ -227,12 +221,15 @@ fun CoverCropDialog(
                             val baseWidthDp = with(density) { (bmp.width * baseScale).toDp() }
                             val baseHeightDp = with(density) { (bmp.height * baseScale).toDp() }
 
+                            // Use requiredSize so Compose NEVER clamps/squishes tall portrait or wide
+                            // panoramic photos to the 300dp stage Box; clipToBounds clips the overflow
+                            // while preserving 1:1 exact framing between preview and exported crop.
                             Image(
                                 bitmap = imageBitmap,
                                 contentDescription = "Cover preview",
                                 contentScale = ContentScale.FillBounds,
                                 modifier = Modifier
-                                    .size(width = baseWidthDp, height = baseHeightDp)
+                                    .requiredSize(width = baseWidthDp, height = baseHeightDp)
                                     .graphicsLayer {
                                         scaleX = zoom
                                         scaleY = zoom
@@ -355,7 +352,7 @@ fun CoverCropDialog(
                             val capturedOffsetX = offsetX
                             val capturedOffsetY = offsetY
                             scope.launch {
-                                val bytes = exportCroppedCoverBytes(
+                                val compressed = CoverImageCompressor.cropAndCompressFromTransform(
                                     source = currentBmp,
                                     totalScale = totalScale,
                                     cropWidthPx = capturedCropW,
@@ -364,10 +361,10 @@ fun CoverCropDialog(
                                     offsetY = capturedOffsetY,
                                 )
                                 cropping = false
-                                if (bytes != null) {
-                                    onCropped(bytes)
+                                if (compressed != null) {
+                                    onCropped(compressed)
                                 } else {
-                                    loadError = "Failed to crop image. Please try another photo."
+                                    loadError = "Failed to compress image. Please try another photo."
                                 }
                             }
                         },
@@ -387,7 +384,7 @@ fun CoverCropDialog(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Cropping...", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                            Text("Compressing...", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                         } else {
                             Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
@@ -435,54 +432,5 @@ private suspend fun loadOrientedBitmap(context: Context, uri: Uri): Bitmap? = wi
                 BitmapFactory.decodeStream(it, null, opts)
             }
         }
-    }.getOrNull()
-}
-
-private suspend fun exportCroppedCoverBytes(
-    source: Bitmap,
-    totalScale: Float,
-    cropWidthPx: Float,
-    cropHeightPx: Float,
-    offsetX: Float,
-    offsetY: Float,
-): ByteArray? = withContext(Dispatchers.IO) {
-    runCatching {
-        if (source.isRecycled || totalScale <= 0f) return@runCatching null
-
-        val bmpW = source.width.toFloat()
-        val bmpH = source.height.toFloat()
-
-        val srcW = (cropWidthPx / totalScale).coerceIn(1f, bmpW)
-        val srcH = (cropHeightPx / totalScale).coerceIn(1f, bmpH)
-        val srcLeft = ((bmpW - srcW) / 2f - (offsetX / totalScale)).coerceIn(0f, (bmpW - srcW).coerceAtLeast(0f))
-        val srcTop = ((bmpH - srcH) / 2f - (offsetY / totalScale)).coerceIn(0f, (bmpH - srcH).coerceAtLeast(0f))
-
-        val srcRect = Rect(
-            srcLeft.roundToInt().coerceIn(0, source.width - 1),
-            srcTop.roundToInt().coerceIn(0, source.height - 1),
-            (srcLeft + srcW).roundToInt().coerceIn(1, source.width),
-            (srcTop + srcH).roundToInt().coerceIn(1, source.height),
-        )
-
-        val outputBitmap = Bitmap.createBitmap(COVER_OUTPUT_WIDTH, COVER_OUTPUT_HEIGHT, Bitmap.Config.RGB_565)
-        val canvas = AndroidCanvas(outputBitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(
-            source,
-            srcRect,
-            Rect(0, 0, COVER_OUTPUT_WIDTH, COVER_OUTPUT_HEIGHT),
-            paint,
-        )
-
-        var quality = 85
-        val out = ByteArrayOutputStream()
-        do {
-            out.reset()
-            outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-            quality -= 8
-        } while (out.size() > MAX_COVER_UPLOAD_BYTES && quality >= 50)
-
-        outputBitmap.recycle()
-        out.toByteArray()
     }.getOrNull()
 }

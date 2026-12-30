@@ -26,6 +26,7 @@ import com.google.firebase.messaging.RemoteMessage
 import com.hisaabkitaab.app.HisaabKitaabApp
 import com.hisaabkitaab.app.MainActivity
 import com.hisaabkitaab.app.R
+import com.hisaabkitaab.app.core.security.SecurityValidators
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -114,6 +115,15 @@ class HisaabMessagingService : FirebaseMessagingService() {
         val groupKey = if (groupId.isNotBlank()) "hk_group_$groupId" else "hk_general"
         val accentCrimson = AndroidColor.parseColor("#A61C2B")
 
+        // Redacted lock-screen version prevents leaking rupee amounts or member names while locked
+        val publicPlaceholder = NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(R.drawable.ic_stat_hisaab)
+            .setColor(accentCrimson)
+            .setContentTitle("Hisaab Kitaab")
+            .setContentText("New group activity")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .build()
+
         val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_stat_hisaab)
             .setColor(accentCrimson)
@@ -123,6 +133,8 @@ class HisaabMessagingService : FirebaseMessagingService() {
             .setLargeIcon(avatarBitmap)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicPlaceholder)
             .setAutoCancel(true)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setGroup(groupKey)
@@ -169,16 +181,20 @@ class HisaabMessagingService : FirebaseMessagingService() {
         fallbackLabel: String,
     ): Bitmap {
         val sizePx = (48 * resources.displayMetrics.density).toInt().coerceIn(96, 192)
-        if (!avatarUrl.isNullOrBlank()) {
+        if (!avatarUrl.isNullOrBlank() && SecurityValidators.isHttpsUrl(avatarUrl)) {
             val downloaded = runCatching {
-                val quickClient = app.apiClient.httpClient.newBuilder()
+                val quickClient = app.apiClient.imageHttpClient.newBuilder()
                     .connectTimeout(2500, TimeUnit.MILLISECONDS)
                     .readTimeout(2500, TimeUnit.MILLISECONDS)
                     .build()
                 val req = Request.Builder().url(avatarUrl).get().build()
                 quickClient.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) return@use null
-                    val bytes = res.body?.bytes() ?: return@use null
+                    val body = res.body ?: return@use null
+                    val contentLen = body.contentLength()
+                    if (contentLen > 2L * 1024L * 1024L) return@use null
+                    val bytes = body.bytes()
+                    if (bytes.size > 2 * 1024 * 1024) return@use null
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 }
             }.getOrNull()

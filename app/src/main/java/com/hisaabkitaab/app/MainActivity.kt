@@ -34,6 +34,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.hisaabkitaab.app.core.date.CalendarSystem
+import com.hisaabkitaab.app.core.security.SecurityValidators
 import com.hisaabkitaab.app.data.model.NotificationDto
 import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiException
@@ -76,6 +77,10 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
             window.isStatusBarContrastEnforced = false
+        }
+        // Hide financial balances from the Recent Apps switcher thumbnail without blocking user receipt screenshots
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false)
         }
         handleDeepLink(intent)
 
@@ -168,9 +173,10 @@ class MainActivity : ComponentActivity() {
                         refreshNotifications()
                     } catch (e: ApiException) {
                         if (e.statusCode == 401) {
-                            sessionStore.clearAuth()
-                            cacheStore.clearAll()
+                            app.clearAllUserData()
                             currentUser = null
+                            notifications = emptyList()
+                            unreadCount = 0
                         }
                     } catch (_: Throwable) {
                         // Offline: keep cached user signed in
@@ -343,8 +349,7 @@ class MainActivity : ComponentActivity() {
                                             sessionStore,
                                         )
                                         api.logout()
-                                        sessionStore.clearAuth()
-                                        cacheStore.clearAll()
+                                        app.clearAllUserData()
                                         currentUser = null
                                         notifications = emptyList()
                                         unreadCount = 0
@@ -522,13 +527,21 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLink(intent: Intent?) {
         if (intent == null) return
-        val pushGroupId = intent.getStringExtra(HisaabPushManager.EXTRA_GROUP_ID)
-        if (!pushGroupId.isNullOrBlank()) {
+        val pushGroupId = SecurityValidators.sanitizeEntityId(
+            intent.getStringExtra(HisaabPushManager.EXTRA_GROUP_ID)
+        )
+        if (pushGroupId != null) {
             pendingPushNav.value = PendingPushNavigation(
                 groupId = pushGroupId,
-                targetTab = intent.getStringExtra(HisaabPushManager.EXTRA_TARGET_TAB),
-                expenseId = intent.getStringExtra(HisaabPushManager.EXTRA_EXPENSE_ID),
-                receiptId = intent.getStringExtra(HisaabPushManager.EXTRA_RECEIPT_ID),
+                targetTab = SecurityValidators.sanitizeGroupTab(
+                    intent.getStringExtra(HisaabPushManager.EXTRA_TARGET_TAB)
+                ),
+                expenseId = SecurityValidators.sanitizeEntityId(
+                    intent.getStringExtra(HisaabPushManager.EXTRA_EXPENSE_ID)
+                ),
+                receiptId = SecurityValidators.sanitizeEntityId(
+                    intent.getStringExtra(HisaabPushManager.EXTRA_RECEIPT_ID)
+                ),
                 nonce = System.nanoTime(),
             )
             intent.removeExtra(HisaabPushManager.EXTRA_GROUP_ID)
@@ -541,7 +554,10 @@ class MainActivity : ComponentActivity() {
         val data = intent.data ?: return
         val segments = data.pathSegments
         if (segments.size >= 2 && segments[0].equals("join", ignoreCase = true)) {
-            pendingJoinCode.value = segments[1].uppercase()
+            val safeCode = SecurityValidators.sanitizeInviteCode(segments[1])
+            if (safeCode != null) {
+                pendingJoinCode.value = safeCode
+            }
         }
     }
 }

@@ -3,6 +3,7 @@ package com.hisaabkitaab.app.data.remote
 import android.content.Context
 import com.hisaabkitaab.app.BuildConfig
 import com.hisaabkitaab.app.HisaabKitaabApp
+import com.hisaabkitaab.app.core.security.SecurityValidators
 import com.hisaabkitaab.app.data.local.SessionStore
 import com.hisaabkitaab.app.data.model.*
 import kotlinx.coroutines.Dispatchers
@@ -13,14 +14,15 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import okhttp3.Cache
+import okhttp3.CacheControl
 import okhttp3.ConnectionPool
+import okhttp3.ConnectionSpec
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -37,9 +39,18 @@ class ApiClient(
 ) {
     private val appContext = context.applicationContext
 
+    /**
+     * Authenticated JSON API client:
+     * - No cleartext HTTP disk cache (offline data is stored strictly via encrypted [LocalCacheStore])
+     * - Modern TLS 1.2/1.3 cipher suites only
+     * - Blocks HTTPS -> HTTP downgrade redirects
+     */
     val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .cache(Cache(File(appContext.cacheDir, "http_cache"), 15L * 1024 * 1024))
+            .cache(null)
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+            .followRedirects(false)
+            .followSslRedirects(true)
             .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -48,26 +59,45 @@ class ApiClient(
             .build()
     }
 
+    /**
+     * Isolated unauthenticated HTTP client for Coil avatars and group cover photos
+     * so Bearer tokens can never touch third-party image hosts or share cache pools.
+     */
+    val imageHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cache(null)
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectionPool(ConnectionPool(4, 3, TimeUnit.MINUTES))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
     val json: Json get() = HisaabKitaabApp.sharedJson
 
     private val baseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/')
+    private val apiHost: String? = baseUrl.toHttpUrlOrNull()?.host
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     fun resolveAssetUrl(pathOrUrl: String?): String? {
         if (pathOrUrl.isNullOrBlank()) return null
-        if (pathOrUrl.startsWith("http://", ignoreCase = true) ||
-            pathOrUrl.startsWith("https://", ignoreCase = true)
-        ) {
-            return pathOrUrl
+        val trimmed = pathOrUrl.trim()
+        if (trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed.takeIf { SecurityValidators.isHttpsUrl(it) }
         }
-        val clean = if (pathOrUrl.startsWith("/")) pathOrUrl else "/$pathOrUrl"
+        if (trimmed.startsWith("http://", ignoreCase = true)) {
+            // Upgrade legacy HTTP asset URLs to HTTPS rather than allowing cleartext
+            val upgraded = "https://" + trimmed.substring(7)
+            return upgraded.takeIf { SecurityValidators.isHttpsUrl(it) }
+        }
+        val clean = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
         return "$baseUrl$clean"
     }
 
     fun buildWebSocketUrl(groupId: String, ticket: String): String {
-        val wsBase = baseUrl
-            .replaceFirst("https://", "wss://")
-            .replaceFirst("http://", "ws://")
+        val wsBase = baseUrl.replaceFirst("https://", "wss://")
         return "$wsBase/api/v1/groups/$groupId/ws?ticket=$ticket"
     }
 
@@ -79,11 +109,14 @@ class ApiClient(
         idempotencyKey: String? = null,
         requireToken: Boolean = true,
     ): T = withContext(Dispatchers.IO) {
+        val targetUrl = "$baseUrl/api/v1$path"
+        val parsedHost = targetUrl.toHttpUrlOrNull()?.host
         val reqBuilder = Request.Builder()
-            .url("$baseUrl/api/v1$path")
+            .url(targetUrl)
+            .cacheControl(CacheControl.Builder().noStore().noCache().build())
             .method(method, body)
 
-        if (requireToken) {
+        if (requireToken && parsedHost != null && parsedHost == apiHost) {
             sessionStore.getAccessToken()?.let { token ->
                 reqBuilder.header("Authorization", "Bearer $token")
             }

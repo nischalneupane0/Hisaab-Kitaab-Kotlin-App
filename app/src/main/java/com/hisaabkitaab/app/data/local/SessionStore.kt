@@ -2,6 +2,7 @@ package com.hisaabkitaab.app.data.local
 
 import android.content.Context
 import com.hisaabkitaab.app.HisaabKitaabApp
+import com.hisaabkitaab.app.core.security.AppCrypto
 import com.hisaabkitaab.app.data.model.UserDto
 
 class SessionStore(context: Context) {
@@ -11,29 +12,55 @@ class SessionStore(context: Context) {
     }
     private val json get() = HisaabKitaabApp.sharedJson
 
+    @Volatile
+    private var memoryAccessToken: String? = null
+    @Volatile
+    private var tokenLoaded: Boolean = false
+
     fun warmUp() {
-        prefs.getString(KEY_ACCESS_TOKEN, null)
+        getAccessToken()
+        getCachedUser()
     }
 
-    fun getAccessToken(): String? = prefs.getString(KEY_ACCESS_TOKEN, null)
+    fun getAccessToken(): String? {
+        if (tokenLoaded) return memoryAccessToken
+        val stored = prefs.getString(KEY_ACCESS_TOKEN, null)
+        val plain = AppCrypto.decryptOrMigrate(stored) { encrypted ->
+            prefs.edit().putString(KEY_ACCESS_TOKEN, encrypted).apply()
+        }
+        memoryAccessToken = plain
+        tokenLoaded = true
+        return plain
+    }
 
     fun saveAccessToken(token: String) {
-        prefs.edit().putString(KEY_ACCESS_TOKEN, token).apply()
+        memoryAccessToken = token
+        tokenLoaded = true
+        val encrypted = AppCrypto.encryptString(token) ?: return
+        prefs.edit().putString(KEY_ACCESS_TOKEN, encrypted).apply()
     }
 
     fun getCachedUser(): UserDto? {
-        val raw = prefs.getString(KEY_CACHED_USER, null) ?: return null
+        val stored = prefs.getString(KEY_CACHED_USER, null) ?: return null
+        val raw = AppCrypto.decryptOrMigrate(stored) { encrypted ->
+            prefs.edit().putString(KEY_CACHED_USER, encrypted).apply()
+        } ?: return null
         return runCatching { json.decodeFromString<UserDto>(raw) }.getOrNull()
     }
 
     fun saveCachedUser(user: UserDto) {
-        prefs.edit().putString(KEY_CACHED_USER, json.encodeToString(UserDto.serializer(), user)).apply()
+        val encoded = json.encodeToString(UserDto.serializer(), user)
+        val encrypted = AppCrypto.encryptString(encoded) ?: return
+        prefs.edit().putString(KEY_CACHED_USER, encrypted).apply()
     }
 
     fun clearAuth() {
+        memoryAccessToken = null
+        tokenLoaded = true
         prefs.edit()
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_CACHED_USER)
+            .remove(KEY_FCM_TOKEN)
             .apply()
     }
 
@@ -49,10 +76,16 @@ class SessionStore(context: Context) {
         prefs.edit().putString(KEY_CALENDAR, cal).apply()
     }
 
-    fun getFcmToken(): String? = prefs.getString(KEY_FCM_TOKEN, null)
+    fun getFcmToken(): String? {
+        val stored = prefs.getString(KEY_FCM_TOKEN, null) ?: return null
+        return AppCrypto.decryptOrMigrate(stored) { encrypted ->
+            prefs.edit().putString(KEY_FCM_TOKEN, encrypted).apply()
+        }
+    }
 
     fun saveFcmToken(token: String) {
-        prefs.edit().putString(KEY_FCM_TOKEN, token).apply()
+        val encrypted = AppCrypto.encryptString(token) ?: return
+        prefs.edit().putString(KEY_FCM_TOKEN, encrypted).apply()
     }
 
     fun clearFcmToken() {

@@ -2,6 +2,8 @@ package com.hisaabkitaab.app.core.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -9,6 +11,7 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import com.hisaabkitaab.app.BuildConfig
 import com.hisaabkitaab.app.HisaabKitaabApp
+import com.hisaabkitaab.app.core.security.SecurityValidators
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,11 +21,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.CacheControl
+import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 @Immutable
@@ -205,11 +210,11 @@ object AppUpdateChecker {
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val candidateUrls = listOfNotNull(
-            info.apkDownloadUrl?.takeIf { it.isNotBlank() },
-            info.fallbackApkDownloadUrl?.takeIf { it.isNotBlank() },
+            info.apkDownloadUrl?.takeIf { SecurityValidators.isTrustedUpdateUrl(it) },
+            info.fallbackApkDownloadUrl?.takeIf { SecurityValidators.isTrustedUpdateUrl(it) },
         ).distinct()
         if (candidateUrls.isEmpty()) {
-            throw IOException("Release APK download link is missing.")
+            throw IOException("Release APK download link is missing or untrusted.")
         }
 
         val updatesDir = File(context.cacheDir, UPDATES_CACHE_DIR).apply { mkdirs() }
@@ -227,17 +232,21 @@ object AppUpdateChecker {
             }
         }
 
-        // Reuse already-downloaded APK if exact expected size already matches
+        // Reuse already-downloaded APK if exact expected size AND signature already match
         val expectedSize = info.apkSizeBytes ?: -1L
         if (expectedSize > 0L && targetFile.exists() && targetFile.length() == expectedSize) {
-            withContext(Dispatchers.Main.immediate) { onProgress(expectedSize, expectedSize) }
-            return@withContext targetFile
+            if (verifyDownloadedApkSignature(context, targetFile)) {
+                withContext(Dispatchers.Main.immediate) { onProgress(expectedSize, expectedSize) }
+                return@withContext targetFile
+            }
+            targetFile.delete()
         }
         if (targetFile.exists()) targetFile.delete()
         if (tempFile.exists()) tempFile.delete()
 
         val downloadClient = httpClient.newBuilder()
-            .cache(null) // Never tee or lock a 12+ MB binary APK inside the shared 15 MB API http_cache
+            .cache(null) // Never tee or lock a 12+ MB binary APK inside the shared API client
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
@@ -301,6 +310,10 @@ object AppUpdateChecker {
                 if (tempFile.length() <= 0L) {
                     throw IOException("Downloaded APK file was empty.")
                 }
+                if (!verifyDownloadedApkSignature(context, tempFile)) {
+                    tempFile.delete()
+                    throw SecurityException("Downloaded update failed signature verification.")
+                }
                 if (!tempFile.renameTo(targetFile)) {
                     tempFile.copyTo(targetFile, overwrite = true)
                     tempFile.delete()
@@ -343,6 +356,10 @@ object AppUpdateChecker {
     }
 
     fun createInstallApkIntent(context: Context, apkFile: File): Intent {
+        if (!verifyDownloadedApkSignature(context, apkFile)) {
+            apkFile.delete()
+            throw SecurityException("Update package signature does not match this app.")
+        }
         val apkUri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -352,6 +369,51 @@ object AppUpdateChecker {
             setDataAndType(apkUri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+    }
+
+    /**
+     * Verifies that the downloaded APK belongs to this exact package ID and is signed by the
+     * exact same release signing certificate as the currently installed app.
+     */
+    @Suppress("DEPRECATION")
+    private fun verifyDownloadedApkSignature(context: Context, apkFile: File): Boolean = runCatching {
+        val pm = context.packageManager
+        val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+        }
+        val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+        } ?: return@runCatching false
+
+        if (archiveInfo.packageName != context.packageName) return@runCatching false
+
+        val installedCerts = extractCertSha256Set(installedInfo)
+        val archiveCerts = extractCertSha256Set(archiveInfo)
+        installedCerts.isNotEmpty() && installedCerts == archiveCerts
+    }.getOrDefault(false)
+
+    @Suppress("DEPRECATION")
+    private fun extractCertSha256Set(info: PackageInfo): Set<String> {
+        val rawSigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo ?: return emptySet()
+            if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+        } else {
+            info.signatures
+        } ?: return emptySet()
+
+        val md = MessageDigest.getInstance("SHA-256")
+        return rawSigs.map { sig ->
+            md.reset()
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     private fun fetchLatestRelease(httpClient: OkHttpClient): GitHubReleaseDto? {

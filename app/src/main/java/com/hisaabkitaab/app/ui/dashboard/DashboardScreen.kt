@@ -1,8 +1,6 @@
 package com.hisaabkitaab.app.ui.dashboard
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -72,6 +70,8 @@ import com.hisaabkitaab.app.push.HisaabPushManager
 import com.hisaabkitaab.app.ui.components.AnimatedCalendarSwitch
 import com.hisaabkitaab.app.ui.components.AnimatedThemeIcon
 import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
+import com.hisaabkitaab.app.core.media.CompressedCoverImage
+import com.hisaabkitaab.app.core.media.CoverImageCompressor
 import com.hisaabkitaab.app.ui.components.CoverCropDialog
 import com.hisaabkitaab.app.ui.components.DashboardGroupCardSkeleton
 import com.hisaabkitaab.app.ui.components.LoadMoreShimmerCard
@@ -90,7 +90,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 
@@ -1742,14 +1741,14 @@ private fun GroupCard(
             val coverRequest = remember(coverUrl) {
                 ImageRequest.Builder(context)
                     .data(coverUrl)
-                    .size(900, 340)
+                    .size(CoverImageCompressor.FALLBACK_WIDTH, CoverImageCompressor.FALLBACK_HEIGHT)
                     .crossfade(false)
                     .build()
             }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(112.dp)
+                    .aspectRatio(CoverImageCompressor.COVER_ASPECT_RATIO)
                     .background(hk.cardAlt),
             ) {
                 AsyncImage(
@@ -1900,8 +1899,9 @@ private fun CreateGroupDialog(
     var currencyCode by remember { mutableStateOf("NPR") }
     var autoConfirm by remember { mutableStateOf(false) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
-    var croppedCoverBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var croppedCover by remember { mutableStateOf<CompressedCoverImage?>(null) }
     var submitting by remember { mutableStateOf(false) }
+    var uploadingCover by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -1917,19 +1917,38 @@ private fun CreateGroupDialog(
                 if (error != null) {
                     Text(error!!, color = hk.crimsonText, fontSize = 12.sp)
                 }
-                if (croppedCoverBytes != null) {
-                    AsyncImage(
-                        model = croppedCoverBytes,
-                        contentDescription = "Selected cover preview",
-                        contentScale = ContentScale.Crop,
+                if (croppedCover != null) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(92.dp)
+                            .aspectRatio(CoverImageCompressor.COVER_ASPECT_RATIO)
                             .clip(RoundedCornerShape(12.dp))
                             .border(1.dp, hk.border, RoundedCornerShape(12.dp)),
-                    )
+                    ) {
+                        AsyncImage(
+                            model = croppedCover!!.bytes,
+                            contentDescription = "Selected cover preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (uploadingCover) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.48f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                    }
                 }
                 OutlinedButton(
+                    enabled = !submitting,
                     onClick = {
                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
@@ -1939,7 +1958,7 @@ private fun CreateGroupDialog(
                     Icon(Icons.Rounded.Image, null, tint = hk.crimsonText, modifier = Modifier.size(HisaabSizes.iconButton))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (croppedCoverBytes != null) "Change Cover Photo" else "Add Cover Photo (Optional)",
+                        if (croppedCover != null) "Change Cover Photo" else "Add Cover Photo (Optional)",
                         color = hk.inkPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -2000,22 +2019,38 @@ private fun CreateGroupDialog(
                                 currencyCode = currencyCode,
                                 autoConfirmSettlements = autoConfirm,
                             )
-                            val bytes = croppedCoverBytes
-                            if (bytes != null) {
+                            val cover = croppedCover
+                            if (cover != null) {
+                                uploadingCover = true
                                 runCatching {
-                                    api.uploadGroupCover(res.group.id, bytes, "image/jpeg")
+                                    api.uploadGroupCover(res.group.id, cover.bytes, cover.mimeType)
                                 }
+                                uploadingCover = false
                             }
                             onCreated(res.group.id)
                         } catch (e: Exception) {
                             error = e.message ?: "Failed to create group"
                         } finally {
+                            uploadingCover = false
                             submitting = false
                         }
                     }
                 },
             ) {
-                Text(if (submitting) "Creating..." else "Create Group", fontWeight = FontWeight.Bold)
+                if (submitting) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (uploadingCover) "Uploading cover..." else "Creating...",
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else {
+                    Text("Create Group", fontWeight = FontWeight.Bold)
+                }
             }
         },
         dismissButton = {
@@ -2031,64 +2066,10 @@ private fun CreateGroupDialog(
             imageUri = cropUri,
             confirmLabel = "Use Cover",
             onDismiss = { pendingCropUri = null },
-            onCropped = { bytes ->
-                croppedCoverBytes = bytes
+            onCropped = { compressed ->
+                croppedCover = compressed
                 pendingCropUri = null
             },
         )
     }
 }
-
-suspend fun compressCoverUri(context: android.content.Context, uri: Uri): ByteArray? =
-    withContext(Dispatchers.IO) {
-        val targetW = 1200
-        val targetH = 450
-
-        // Pass 1: Read dimensions only without allocating full 12MP-50MP bitmap (OOM-safe on older phones)
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
-
-        var sampleSize = 1
-        while ((bounds.outWidth / (sampleSize * 2)) >= targetW && (bounds.outHeight / (sampleSize * 2)) >= targetH) {
-            sampleSize *= 2
-        }
-
-        // Pass 2: Decode downsampled RGB_565 bitmap (uses ~90% less RAM on budget/older devices)
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.RGB_565
-        }
-        val src = context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, decodeOpts)
-        } ?: return@withContext null
-
-        val targetAspect = targetW.toFloat() / targetH.toFloat()
-        val srcAspect = src.width.toFloat() / src.height.toFloat()
-
-        val cropW: Int
-        val cropH: Int
-        val cropX: Int
-        val cropY: Int
-        if (srcAspect > targetAspect) {
-            cropH = src.height
-            cropW = (src.height * targetAspect).toInt().coerceIn(1, src.width)
-            cropX = ((src.width - cropW) / 2).coerceAtLeast(0)
-            cropY = 0
-        } else {
-            cropW = src.width
-            cropH = (src.width / targetAspect).toInt().coerceIn(1, src.height)
-            cropX = 0
-            cropY = ((src.height - cropH) / 2).coerceAtLeast(0)
-        }
-
-        val cropped = Bitmap.createBitmap(src, cropX, cropY, cropW, cropH)
-        if (cropped !== src) src.recycle()
-        val scaled = Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
-        if (scaled !== cropped) cropped.recycle()
-
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-        scaled.recycle()
-        out.toByteArray()
-    }

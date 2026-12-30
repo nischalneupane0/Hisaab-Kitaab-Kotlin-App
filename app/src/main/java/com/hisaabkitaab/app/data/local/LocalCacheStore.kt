@@ -2,6 +2,7 @@ package com.hisaabkitaab.app.data.local
 
 import android.content.Context
 import com.hisaabkitaab.app.HisaabKitaabApp
+import com.hisaabkitaab.app.core.security.AppCrypto
 import com.hisaabkitaab.app.data.model.ExpenseDto
 import com.hisaabkitaab.app.data.model.GroupDetailResponse
 import com.hisaabkitaab.app.data.model.GroupSummaryDto
@@ -34,8 +35,11 @@ data class CachedNotifications(
 )
 
 /**
- * Two-tier (in-memory + disk) Stale-While-Revalidate cache so Dashboard and Group screens
+ * Two-tier (in-memory + encrypted disk) Stale-While-Revalidate cache so Dashboard and Group screens
  * render in 0 ms on open while silently refreshing fresh data in the background.
+ *
+ * All financial group data, balances, expenses, and notifications persisted to disk are
+ * AES-256-GCM encrypted using AndroidKeyStore via [AppCrypto].
  */
 class LocalCacheStore(context: Context) {
     private val appContext = context.applicationContext
@@ -56,9 +60,23 @@ class LocalCacheStore(context: Context) {
         getNotifications()
     }
 
+    private fun readEncrypted(key: String): String? {
+        val stored = prefs.getString(key, null) ?: return null
+        return AppCrypto.decryptOrMigrate(stored) { encrypted ->
+            prefs.edit().putString(key, encrypted).apply()
+        }
+    }
+
+    private fun writeEncryptedAsync(key: String, plaintext: String) {
+        ioScope.launch {
+            val encrypted = AppCrypto.encryptString(plaintext) ?: return@launch
+            prefs.edit().putString(key, encrypted).apply()
+        }
+    }
+
     fun getGroups(): List<GroupSummaryDto>? {
         memoryGroups?.let { return it }
-        val raw = prefs.getString(KEY_GROUPS, null) ?: return null
+        val raw = readEncrypted(KEY_GROUPS) ?: return null
         val parsed = runCatching {
             json.decodeFromString(ListSerializer(GroupSummaryDto.serializer()), raw)
         }.getOrNull()
@@ -68,18 +86,19 @@ class LocalCacheStore(context: Context) {
 
     fun saveGroups(groups: List<GroupSummaryDto>) {
         memoryGroups = groups
-        // Offload JSON serialization & disk write off the Main UI thread so frames never drop
+        // Offload JSON serialization, encryption & disk write off the Main UI thread
         ioScope.launch {
             val encoded = runCatching {
                 json.encodeToString(ListSerializer(GroupSummaryDto.serializer()), groups)
             }.getOrNull() ?: return@launch
-            prefs.edit().putString(KEY_GROUPS, encoded).apply()
+            val encrypted = AppCrypto.encryptString(encoded) ?: return@launch
+            prefs.edit().putString(KEY_GROUPS, encrypted).apply()
         }
     }
 
     fun getGroupBundle(groupId: String): CachedGroupBundle? {
         memoryBundles[groupId]?.let { return it }
-        val raw = prefs.getString("$KEY_GROUP_PREFIX$groupId", null) ?: return null
+        val raw = readEncrypted("$KEY_GROUP_PREFIX$groupId") ?: return null
         val parsed = runCatching {
             json.decodeFromString(CachedGroupBundle.serializer(), raw)
         }.getOrNull()
@@ -89,18 +108,19 @@ class LocalCacheStore(context: Context) {
 
     fun saveGroupBundle(groupId: String, bundle: CachedGroupBundle) {
         memoryBundles[groupId] = bundle
-        // Offload JSON serialization & disk write off the Main UI thread so scrolling stays 60/120 fps
+        // Offload JSON serialization, encryption & disk write off the Main UI thread
         ioScope.launch {
             val encoded = runCatching {
                 json.encodeToString(CachedGroupBundle.serializer(), bundle)
             }.getOrNull() ?: return@launch
-            prefs.edit().putString("$KEY_GROUP_PREFIX$groupId", encoded).apply()
+            val encrypted = AppCrypto.encryptString(encoded) ?: return@launch
+            prefs.edit().putString("$KEY_GROUP_PREFIX$groupId", encrypted).apply()
         }
     }
 
     fun getNotifications(): CachedNotifications? {
         memoryNotifications?.let { return it }
-        val raw = prefs.getString(KEY_NOTIFICATIONS, null) ?: return null
+        val raw = readEncrypted(KEY_NOTIFICATIONS) ?: return null
         val parsed = runCatching {
             json.decodeFromString(CachedNotifications.serializer(), raw)
         }.getOrNull()
@@ -115,13 +135,13 @@ class LocalCacheStore(context: Context) {
             val encoded = runCatching {
                 json.encodeToString(CachedNotifications.serializer(), item)
             }.getOrNull() ?: return@launch
-            prefs.edit().putString(KEY_NOTIFICATIONS, encoded).apply()
+            writeEncryptedAsync(KEY_NOTIFICATIONS, encoded)
         }
     }
 
     /**
-     * Quietly prefetches up to 6 active groups into the disk cache in the background while online
-     * so every group's expenses, balances, and receipts can be viewed smoothly offline.
+     * Quietly prefetches up to 6 active groups into the encrypted disk cache in the background
+     * while online so every group's expenses, balances, and receipts can be viewed smoothly offline.
      */
     fun prefetchGroupBundles(api: ApiClient, groupIds: List<String>) {
         if (groupIds.isEmpty()) return
