@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -1801,10 +1802,10 @@ private fun ExpenseRowCard(
                         cat.label,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (hk.isDark) cat.darkTint else cat.lightTint,
+                        color = lerp(cat.lightTint, cat.darkTint, hk.darkProgress),
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (hk.isDark) cat.darkBg else cat.lightBg)
+                            .background(lerp(cat.lightBg, cat.darkBg, hk.darkProgress))
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                     Text(

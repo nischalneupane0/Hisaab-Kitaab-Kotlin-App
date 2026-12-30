@@ -240,7 +240,7 @@ fun HisaabKitaabTheme(
     // Single scalar animator replaces 17 per-color Animatables — zero allocation at rest & buttery on older CPUs
     val darkProgress by animateFloatAsState(
         targetValue = if (darkTheme) 1f else 0f,
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "themeDarkProgress",
     )
     val hk = remember(darkTheme, darkProgress) { lerpHisaabColors(darkTheme, darkProgress) }

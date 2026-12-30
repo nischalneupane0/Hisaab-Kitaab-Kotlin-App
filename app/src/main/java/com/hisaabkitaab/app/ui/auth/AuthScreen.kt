@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -59,21 +60,10 @@ fun AuthScreen(
     var signingIn by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val heroTop by animateColorAsState(
-        targetValue = if (isDark) Color(0xFF5A0D16) else Color(0xFF981926),
-        animationSpec = tween(460, easing = FastOutSlowInEasing),
-        label = "authHeroTop",
-    )
-    val heroMid by animateColorAsState(
-        targetValue = if (isDark) Color(0xFF3A070E) else Color(0xFF6B101A),
-        animationSpec = tween(460, easing = FastOutSlowInEasing),
-        label = "authHeroMid",
-    )
-    val heroBottom by animateColorAsState(
-        targetValue = if (isDark) Color(0xFF1A0407) else Color(0xFF3A060D),
-        animationSpec = tween(460, easing = FastOutSlowInEasing),
-        label = "authHeroBottom",
-    )
+    // Synchronize top hero gradient directly with Theme's darkProgress so top & bottom transition in 100% lockstep
+    val heroTop = lerp(Color(0xFF981926), Color(0xFF5A0D16), hk.darkProgress)
+    val heroMid = lerp(Color(0xFF6B101A), Color(0xFF3A070E), hk.darkProgress)
+    val heroBottom = lerp(Color(0xFF3A060D), Color(0xFF1A0407), hk.darkProgress)
 
     Box(
         modifier = Modifier

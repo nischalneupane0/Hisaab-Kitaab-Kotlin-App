@@ -14,6 +14,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.compose.foundation.background
+import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -64,7 +67,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+        )
+        // Disable OS contrast scrim on bottom nav bar so Compose's smooth dark<->light fade extends seamlessly to the very bottom
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
         handleDeepLink(intent)
 
         val app = application as HisaabKitaabApp
@@ -91,28 +102,25 @@ class MainActivity : ComponentActivity() {
                 else -> systemDark
             }
 
-            // Update system status bar & nav bar icons once per theme change (never inside SideEffect during animations)
+            // Keep bottom navigation bar transparent & contrast-scrim-free across the entire transition,
+            // flipping system bar icon luminance cleanly at the midpoint of the 420ms theme crossfade.
+            var hasAppliedInitialBars by remember { mutableStateOf(false) }
             LaunchedEffect(isDark) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (isDark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (isDark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    },
-                )
-            }
-
-            // Sync OS per-app night mode AFTER the 460ms Compose transition completes so it never causes a mid-animation snap
-            LaunchedEffect(themeToggleTick) {
-                if (themeToggleTick > 0) {
-                    delay(520L)
-                    syncAppNightMode(themePref)
+                if (hasAppliedInitialBars) {
+                    delay(190L)
                 }
+                hasAppliedInitialBars = true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                    window.isStatusBarContrastEnforced = false
+                }
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = AndroidColor.TRANSPARENT
+                @Suppress("DEPRECATION")
+                window.statusBarColor = AndroidColor.TRANSPARENT
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !isDark
+                controller.isAppearanceLightNavigationBars = !isDark
             }
 
             val isOnline by app.networkMonitor.isOnline.collectAsState()
@@ -196,9 +204,14 @@ class MainActivity : ComponentActivity() {
                 LocalToastController provides toastController,
             ) {
             HisaabKitaabTheme(darkTheme = isDark) {
+                val rootHk = LocalHisaabColors.current
                 val startDest = if (currentUser != null) "dashboard" else "auth"
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(rootHk.canvas),
+                ) {
                 NavHost(
                     navController = navController,
                     startDestination = startDest,
@@ -462,6 +475,14 @@ class MainActivity : ComponentActivity() {
             }
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Sync OS per-app night mode while backgrounded so next cold splash matches saved theme
+        // without causing any mid-screen or bottom-bar flash during an in-app toggle.
+        val app = application as HisaabKitaabApp
+        syncAppNightMode(app.sessionStore.getThemeMode())
     }
 
     override fun onNewIntent(intent: Intent) {
