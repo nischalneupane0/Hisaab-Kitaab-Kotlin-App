@@ -588,18 +588,11 @@ fun DashboardScreen(
                             }
                         },
                         label = {
-                            Column {
-                                Text(
-                                    text = if (sharingApp) "Preparing Share Link..." else "Share App",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = "Share latest release (v${latestReleaseInfo?.latestVersion ?: BuildConfig.VERSION_NAME})",
-                                    fontSize = 11.sp,
-                                    color = hk.inkMuted,
-                                )
-                            }
+                            Text(
+                                text = if (sharingApp) "Preparing Share Link..." else "Share App",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         },
                         selected = false,
                         onClick = { shareLatestApp() },
