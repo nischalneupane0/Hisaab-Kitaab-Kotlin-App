@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -2561,6 +2562,504 @@ fun ExpenseDetailDialog(
                         shape = RoundedCornerShape(10.dp),
                     ) {
                         Text("Close", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Unified 3-month bounded Custom Date Range Picker supporting both Bikram Sambat (BS)
+ * and Gregorian (AD) calendars seamlessly inside a single clean popup.
+ */
+@Composable
+fun CustomDateRangePickerDialog(
+    initialStartDate: LocalDate,
+    initialEndDate: LocalDate,
+    minDate: LocalDate,
+    maxDate: LocalDate,
+    calendarSystem: CalendarSystem,
+    onDismiss: () -> Unit,
+    onApply: (start: LocalDate, end: LocalDate) -> Unit,
+) {
+    val hk = LocalHisaabColors.current
+    val isBs = calendarSystem == CalendarSystem.BS
+
+    fun clampDate(d: LocalDate): LocalDate = when {
+        d.isBefore(minDate) -> minDate
+        d.isAfter(maxDate) -> maxDate
+        else -> d
+    }
+
+    val initStart = clampDate(minOf(initialStartDate, initialEndDate))
+    val initEnd = clampDate(maxOf(initialStartDate, initialEndDate))
+
+    var startDate by remember(initStart, initEnd) { mutableStateOf(initStart) }
+    var endDate by remember(initStart, initEnd) { mutableStateOf(initEnd) }
+    var pickingEnd by remember { mutableStateOf(false) }
+
+    val minBs = remember(minDate) { NepaliDateConverter.adToBs(minDate) ?: BsDate(NepaliDateConverter.MIN_BS_YEAR, 1, 1, "Baisakh") }
+    val maxBs = remember(maxDate) { NepaliDateConverter.adToBs(maxDate) ?: BsDate(NepaliDateConverter.MAX_BS_YEAR, 12, 30, "Chaitra") }
+    val initViewBs = remember(initEnd, maxBs) { NepaliDateConverter.adToBs(initEnd) ?: maxBs }
+
+    var viewYear by remember(isBs, initEnd) {
+        mutableIntStateOf(if (isBs) initViewBs.year else initEnd.year)
+    }
+    var viewMonth by remember(isBs, initEnd) {
+        mutableIntStateOf(if (isBs) initViewBs.month else initEnd.monthValue)
+    }
+
+    val adMonthNames = remember {
+        listOf(
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December",
+        )
+    }
+
+    val monthTitle = remember(isBs, viewYear, viewMonth) {
+        if (isBs) {
+            "${NepaliDateConverter.bsMonthNames[(viewMonth - 1).coerceIn(0, 11)]} $viewYear BS"
+        } else {
+            "${adMonthNames[(viewMonth - 1).coerceIn(0, 11)]} $viewYear"
+        }
+    }
+
+    val daysInMonth = remember(isBs, viewYear, viewMonth) {
+        if (isBs) {
+            NepaliDateConverter.daysInBsMonth(viewYear, viewMonth)
+        } else {
+            java.time.YearMonth.of(viewYear, viewMonth).lengthOfMonth()
+        }
+    }
+
+    val startOffset = remember(isBs, viewYear, viewMonth) {
+        val firstAd = if (isBs) {
+            NepaliDateConverter.bsToAd(viewYear, viewMonth, 1)
+        } else {
+            LocalDate.of(viewYear, viewMonth, 1)
+        }
+        if (firstAd == null) 0 else firstAd.dayOfWeek.value % 7
+    }
+
+    val canPrev = remember(isBs, viewYear, viewMonth, minBs, minDate) {
+        if (isBs) {
+            viewYear > minBs.year || (viewYear == minBs.year && viewMonth > minBs.month)
+        } else {
+            viewYear > minDate.year || (viewYear == minDate.year && viewMonth > minDate.monthValue)
+        }
+    }
+
+    val canNext = remember(isBs, viewYear, viewMonth, maxBs, maxDate) {
+        if (isBs) {
+            viewYear < maxBs.year || (viewYear == maxBs.year && viewMonth < maxBs.month)
+        } else {
+            viewYear < maxDate.year || (viewYear == maxDate.year && viewMonth < maxDate.monthValue)
+        }
+    }
+
+    fun jumpCalendarTo(target: LocalDate) {
+        if (isBs) {
+            val bs = NepaliDateConverter.adToBs(target) ?: maxBs
+            viewYear = bs.year
+            viewMonth = bs.month
+        } else {
+            viewYear = target.year
+            viewMonth = target.monthValue
+        }
+    }
+
+    fun handleDayTap(tapped: LocalDate) {
+        if (!pickingEnd) {
+            startDate = tapped
+            endDate = tapped
+            pickingEnd = true
+        } else {
+            if (tapped.isBefore(startDate)) {
+                endDate = startDate
+                startDate = tapped
+            } else {
+                endDate = tapped
+            }
+            pickingEnd = false
+        }
+    }
+
+    val thirtyDaysAgo = remember(maxDate, minDate) {
+        clampDate(maxDate.minusDays(29))
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            color = hk.card,
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.93f)
+                .widthIn(max = 380.dp)
+                .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hk.crimson)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "CUSTOM DATE RANGE",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.9.sp,
+                            color = Color.White.copy(alpha = 0.85f),
+                        )
+                        Text(
+                            text = if (isBs) "Last 3 months · BS" else "Last 3 months · AD",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.88f),
+                        )
+                    }
+
+                    // From -> To Interactive Endpoint Cards
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            onClick = {
+                                pickingEnd = false
+                                jumpCalendarTo(startDate)
+                            },
+                            color = if (!pickingEnd) Color.White else Color.White.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = "FROM",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.7.sp,
+                                    color = if (!pickingEnd) hk.crimsonText else Color.White.copy(alpha = 0.8f),
+                                )
+                                Text(
+                                    text = NepaliDateConverter.formatLocalDate(startDate, calendarSystem),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (!pickingEnd) hk.inkPrimary else Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp),
+                        )
+
+                        Surface(
+                            onClick = {
+                                pickingEnd = true
+                                jumpCalendarTo(endDate)
+                            },
+                            color = if (pickingEnd) Color.White else Color.White.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = "TO",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.7.sp,
+                                    color = if (pickingEnd) hk.crimsonText else Color.White.copy(alpha = 0.8f),
+                                )
+                                Text(
+                                    text = NepaliDateConverter.formatLocalDate(endDate, calendarSystem),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (pickingEnd) hk.inkPrimary else Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Quick Range Shortcuts (30d / 3 Months)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hk.cardAlt)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val is30d = startDate == thirtyDaysAgo && endDate == maxDate
+                    val is3m = startDate == minDate && endDate == maxDate
+
+                    Surface(
+                        onClick = {
+                            startDate = thirtyDaysAgo
+                            endDate = maxDate
+                            pickingEnd = false
+                            jumpCalendarTo(maxDate)
+                        },
+                        color = if (is30d) hk.crimsonSoft else hk.card,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(
+                                1.dp,
+                                if (is30d) hk.crimson else hk.border,
+                                RoundedCornerShape(10.dp),
+                            ),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = "Last 30 Days",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (is30d) hk.crimsonText else hk.inkPrimary,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = {
+                            startDate = minDate
+                            endDate = maxDate
+                            pickingEnd = false
+                            jumpCalendarTo(maxDate)
+                        },
+                        color = if (is3m) hk.crimsonSoft else hk.card,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(
+                                1.dp,
+                                if (is3m) hk.crimson else hk.border,
+                                RoundedCornerShape(10.dp),
+                            ),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = "Last 3 Months",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (is3m) hk.crimsonText else hk.inkPrimary,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = hk.border.copy(alpha = 0.55f))
+
+                // Month Navigation Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        enabled = canPrev,
+                        onClick = {
+                            if (viewMonth > 1) {
+                                viewMonth -= 1
+                            } else {
+                                viewYear -= 1
+                                viewMonth = 12
+                            }
+                        },
+                    ) {
+                        Icon(
+                            Icons.Rounded.ChevronLeft,
+                            contentDescription = "Previous month",
+                            tint = if (canPrev) hk.inkPrimary else hk.inkMuted.copy(alpha = 0.35f),
+                        )
+                    }
+
+                    Text(
+                        text = monthTitle,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = hk.inkPrimary,
+                    )
+
+                    IconButton(
+                        enabled = canNext,
+                        onClick = {
+                            if (viewMonth < 12) {
+                                viewMonth += 1
+                            } else {
+                                viewYear += 1
+                                viewMonth = 1
+                            }
+                        },
+                    ) {
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = "Next month",
+                            tint = if (canNext) hk.inkPrimary else hk.inkMuted.copy(alpha = 0.35f),
+                        )
+                    }
+                }
+
+                // Weekday Labels + Range Day Grid (Sun..Sat)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    val weekdays = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        weekdays.forEachIndexed { idx, wd ->
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = wd,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (idx == 6) hk.crimsonText else hk.inkMuted,
+                                )
+                            }
+                        }
+                    }
+
+                    val totalCells = startOffset + daysInMonth
+                    val rows = (totalCells + 6) / 7
+                    for (r in 0 until rows) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            for (c in 0 until 7) {
+                                val dayNum = (r * 7 + c) - startOffset + 1
+                                if (dayNum !in 1..daysInMonth) {
+                                    Box(modifier = Modifier.weight(1f).height(36.dp))
+                                } else {
+                                    val cellDate = if (isBs) {
+                                        NepaliDateConverter.bsToAd(viewYear, viewMonth, dayNum)
+                                    } else {
+                                        LocalDate.of(viewYear, viewMonth, dayNum)
+                                    }
+                                    val isDisabled = cellDate == null || cellDate.isBefore(minDate) || cellDate.isAfter(maxDate)
+                                    val isStart = cellDate != null && cellDate == startDate
+                                    val isEnd = cellDate != null && cellDate == endDate
+                                    val isEndpoint = isStart || isEnd
+                                    val isInRange = cellDate != null && cellDate.isAfter(startDate) && cellDate.isBefore(endDate)
+                                    val isToday = cellDate != null && cellDate == maxDate
+                                    val isSaturday = c == 6
+
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .background(
+                                                when {
+                                                    isInRange -> hk.crimsonSoft
+                                                    isStart && endDate.isAfter(startDate) -> hk.crimsonSoft
+                                                    isEnd && endDate.isAfter(startDate) -> hk.crimsonSoft
+                                                    else -> Color.Transparent
+                                                },
+                                                shape = when {
+                                                    isStart && !isEnd -> RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
+                                                    isEnd && !isStart -> RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp)
+                                                    else -> RoundedCornerShape(0.dp)
+                                                },
+                                            )
+                                            .clickable(enabled = !isDisabled && cellDate != null) {
+                                                cellDate?.let { handleDayTap(it) }
+                                            },
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    when {
+                                                        isEndpoint && !isDisabled -> hk.crimson
+                                                        isToday && !isInRange -> hk.settledSoft
+                                                        else -> Color.Transparent
+                                                    }
+                                                )
+                                                .then(
+                                                    if (isToday && !isEndpoint) {
+                                                        Modifier.border(1.3.dp, hk.settled, CircleShape)
+                                                    } else Modifier
+                                                ),
+                                        ) {
+                                            Text(
+                                                text = "$dayNum",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (isEndpoint || isToday) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                color = when {
+                                                    isDisabled -> hk.inkMuted.copy(alpha = 0.28f)
+                                                    isEndpoint -> Color.White
+                                                    isInRange -> hk.crimsonText
+                                                    isToday -> hk.settledText
+                                                    isSaturday -> hk.crimsonText
+                                                    else -> hk.inkPrimary
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (pickingEnd) "Now tap an end date (or Apply for single day)" else "Tap a start date, then an end date",
+                        fontSize = 11.sp,
+                        color = hk.inkMuted,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+
+                // Footer Actions
+                HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hk.cardAlt)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onApply(startDate, endDate) },
+                        colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("Apply Range", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }

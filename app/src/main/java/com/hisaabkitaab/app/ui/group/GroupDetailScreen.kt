@@ -91,7 +91,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 
 private enum class GroupTab { EXPENSES, MEMBERS, SETTLEMENTS, ACTIVITY }
-private enum class TxDateFilterMode { ALL, TODAY, DAYS_7, DAYS_30, MONTHS_3, SPECIFIC_DATE }
+private enum class TxDateFilterMode { ALL, TODAY, DAYS_7, CUSTOM_RANGE }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -169,7 +169,8 @@ fun GroupDetailScreen(
     var preferredCollectorId by remember { mutableStateOf<String?>(null) }
 
     var dateFilterMode by remember(groupId) { mutableStateOf(TxDateFilterMode.ALL) }
-    var filterSpecificDate by remember(groupId) { mutableStateOf<LocalDate?>(null) }
+    var filterRangeStart by remember(groupId) { mutableStateOf<LocalDate?>(null) }
+    var filterRangeEnd by remember(groupId) { mutableStateOf<LocalDate?>(null) }
     var filterDatePickerOpen by remember { mutableStateOf(false) }
 
     var expenseDialogOpen by remember { mutableStateOf(false) }
@@ -563,29 +564,36 @@ fun GroupDetailScreen(
                 TxDateFilterMode.ALL -> true
                 TxDateFilterMode.TODAY -> date == todayDate
                 TxDateFilterMode.DAYS_7 -> !date.isBefore(sevenDaysAgo) && !date.isAfter(todayDate)
-                TxDateFilterMode.DAYS_30 -> !date.isBefore(thirtyDaysAgo) && !date.isAfter(todayDate)
-                TxDateFilterMode.MONTHS_3 -> !date.isBefore(threeMonthsAgo) && !date.isAfter(todayDate)
-                TxDateFilterMode.SPECIFIC_DATE -> filterSpecificDate?.let { date == it } ?: true
+                TxDateFilterMode.CUSTOM_RANGE -> {
+                    val start = filterRangeStart ?: return true
+                    val end = filterRangeEnd ?: start
+                    !date.isBefore(start) && !date.isAfter(end)
+                }
             }
         }
 
-        val filteredExpenseCards = remember(expenseCards, dateFilterMode, filterSpecificDate, todayDate) {
+        val filteredExpenseCards = remember(expenseCards, dateFilterMode, filterRangeStart, filterRangeEnd, todayDate) {
             if (dateFilterMode == TxDateFilterMode.ALL) expenseCards
             else expenseCards.filter { matchesDateFilter(it.localDate) }
         }
-        val filteredSettlements = remember(settlements, dateFilterMode, filterSpecificDate, todayDate) {
+        val filteredSettlements = remember(settlements, dateFilterMode, filterRangeStart, filterRangeEnd, todayDate) {
             if (dateFilterMode == TxDateFilterMode.ALL) settlements
             else settlements.filter { matchesDateFilter(NepaliDateConverter.toLocalDate(it.createdAt)) }
         }
-        val activeFilterLabel = remember(dateFilterMode, filterSpecificDate, todayDate, calendarSystem) {
+        val activeFilterLabel = remember(dateFilterMode, filterRangeStart, filterRangeEnd, todayDate, calendarSystem) {
             when (dateFilterMode) {
                 TxDateFilterMode.ALL -> null
                 TxDateFilterMode.TODAY -> "Today (${NepaliDateConverter.formatLocalDate(todayDate, calendarSystem)})"
                 TxDateFilterMode.DAYS_7 -> "Last 7 days"
-                TxDateFilterMode.DAYS_30 -> "Last 30 days"
-                TxDateFilterMode.MONTHS_3 -> "Last 3 months"
-                TxDateFilterMode.SPECIFIC_DATE -> filterSpecificDate?.let {
-                    NepaliDateConverter.formatLocalDate(it, calendarSystem)
+                TxDateFilterMode.CUSTOM_RANGE -> {
+                    val start = filterRangeStart
+                    val end = filterRangeEnd ?: start
+                    if (start == null) null
+                    else if (end == null || start == end) {
+                        NepaliDateConverter.formatLocalDate(start, calendarSystem)
+                    } else {
+                        "${NepaliDateConverter.formatLocalDate(start, calendarSystem)} – ${NepaliDateConverter.formatLocalDate(end, calendarSystem)}"
+                    }
                 }
             }
         }
@@ -598,7 +606,7 @@ fun GroupDetailScreen(
         var visibleActivityCount by remember(groupId) { mutableIntStateOf(20) }
 
         // Reset tab page windows cleanly when switching tabs or date filters
-        LaunchedEffect(selectedTab, groupId, dateFilterMode, filterSpecificDate) {
+        LaunchedEffect(selectedTab, groupId, dateFilterMode, filterRangeStart, filterRangeEnd) {
             when (selectedTab) {
                 GroupTab.EXPENSES -> if (visibleExpensesCount > 15) visibleExpensesCount = 15
                 GroupTab.SETTLEMENTS -> if (visibleSettlementsCount > 15) visibleSettlementsCount = 15
@@ -1310,9 +1318,7 @@ fun GroupDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1320,15 +1326,10 @@ fun GroupDetailScreen(
                                 TxDateFilterMode.ALL to "All",
                                 TxDateFilterMode.TODAY to "Today",
                                 TxDateFilterMode.DAYS_7 to "7d",
-                                TxDateFilterMode.DAYS_30 to "30d",
-                                TxDateFilterMode.MONTHS_3 to "3 Months",
                             ).forEach { (mode, label) ->
                                 val active = dateFilterMode == mode
-                                Text(
-                                    text = label,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (active) Color.White else hk.inkPrimary,
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (active) hk.crimson else hk.cardAlt)
@@ -1339,45 +1340,52 @@ fun GroupDetailScreen(
                                         )
                                         .clickable {
                                             dateFilterMode = mode
-                                            if (mode != TxDateFilterMode.SPECIFIC_DATE) {
-                                                filterSpecificDate = null
-                                            }
+                                            filterRangeStart = null
+                                            filterRangeEnd = null
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (active) Color.White else hk.inkPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
 
-                            // Pick specific date button (bounded to last 3 months up to today)
-                            val dateActive = dateFilterMode == TxDateFilterMode.SPECIFIC_DATE && filterSpecificDate != null
+                            // Custom Range button (opens 3-month bounded BS/AD date range popup)
+                            val customActive = dateFilterMode == TxDateFilterMode.CUSTOM_RANGE && filterRangeStart != null
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                horizontalArrangement = Arrangement.Center,
                                 modifier = Modifier
+                                    .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (dateActive) hk.crimsonSoft else hk.cardAlt)
+                                    .background(if (customActive) hk.crimson else hk.cardAlt)
                                     .border(
                                         1.dp,
-                                        if (dateActive) hk.crimson else hk.border.copy(alpha = 0.7f),
+                                        if (customActive) hk.crimson else hk.border.copy(alpha = 0.7f),
                                         RoundedCornerShape(10.dp),
                                     )
                                     .clickable { filterDatePickerOpen = true }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
                             ) {
                                 Icon(
-                                    Icons.Rounded.CalendarMonth,
-                                    contentDescription = "Pick filter date",
-                                    tint = if (dateActive) hk.crimsonText else hk.inkSecondary,
+                                    Icons.Rounded.DateRange,
+                                    contentDescription = "Custom date range",
+                                    tint = if (customActive) Color.White else hk.crimsonText,
                                     modifier = Modifier.size(14.dp),
                                 )
+                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = if (dateActive) {
-                                        NepaliDateConverter.formatLocalDate(filterSpecificDate!!, calendarSystem)
-                                    } else {
-                                        "Pick Date"
-                                    },
-                                    fontSize = 11.5.sp,
+                                    text = "Custom Range",
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (dateActive) hk.crimsonText else hk.inkPrimary,
+                                    color = if (customActive) Color.White else hk.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -1428,7 +1436,8 @@ fun GroupDetailScreen(
                                         .border(1.dp, hk.border, RoundedCornerShape(8.dp))
                                         .clickable {
                                             dateFilterMode = TxDateFilterMode.ALL
-                                            filterSpecificDate = null
+                                            filterRangeStart = null
+                                            filterRangeEnd = null
                                         }
                                         .padding(horizontal = 9.dp, vertical = 4.dp),
                                 )
@@ -1463,7 +1472,8 @@ fun GroupDetailScreen(
                                     Button(
                                         onClick = {
                                             dateFilterMode = TxDateFilterMode.ALL
-                                            filterSpecificDate = null
+                                            filterRangeStart = null
+                                            filterRangeEnd = null
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
                                         shape = RoundedCornerShape(10.dp),
@@ -1537,7 +1547,8 @@ fun GroupDetailScreen(
                                     Button(
                                         onClick = {
                                             dateFilterMode = TxDateFilterMode.ALL
-                                            filterSpecificDate = null
+                                            filterRangeStart = null
+                                            filterRangeEnd = null
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
                                         shape = RoundedCornerShape(10.dp),
@@ -1722,70 +1733,20 @@ fun GroupDetailScreen(
         }
 
         if (filterDatePickerOpen) {
-            val initialFilterDate = filterSpecificDate ?: todayDate
-            if (calendarSystem == CalendarSystem.BS) {
-                BsDatePickerDialog(
-                    initialDate = initialFilterDate,
-                    minDate = threeMonthsAgo,
-                    onDismiss = { filterDatePickerOpen = false },
-                    onSelect = { picked ->
-                        filterSpecificDate = picked
-                        dateFilterMode = TxDateFilterMode.SPECIFIC_DATE
-                        filterDatePickerOpen = false
-                    },
-                )
-            } else {
-                val minMillis = remember(threeMonthsAgo) {
-                    threeMonthsAgo.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-                }
-                val maxMillis = remember(todayDate) {
-                    todayDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-                }
-                val initialMillis = remember(initialFilterDate, threeMonthsAgo, todayDate) {
-                    val clamped = initialFilterDate.coerceAtMost(todayDate).let {
-                        if (it.isBefore(threeMonthsAgo)) threeMonthsAgo else it
-                    }
-                    clamped.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-                }
-                val pickerState = rememberDatePickerState(
-                    initialSelectedDateMillis = initialMillis,
-                    yearRange = threeMonthsAgo.year..todayDate.year,
-                    selectableDates = object : SelectableDates {
-                        override fun isSelectableDate(utcTimeMillis: Long): Boolean =
-                            utcTimeMillis in minMillis..maxMillis
-
-                        override fun isSelectableYear(year: Int): Boolean =
-                            year in threeMonthsAgo.year..todayDate.year
-                    },
-                )
-                DatePickerDialog(
-                    onDismissRequest = { filterDatePickerOpen = false },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                pickerState.selectedDateMillis?.let { millis ->
-                                    val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
-                                    val clamped = picked.coerceAtMost(todayDate).let {
-                                        if (it.isBefore(threeMonthsAgo)) threeMonthsAgo else it
-                                    }
-                                    filterSpecificDate = clamped
-                                    dateFilterMode = TxDateFilterMode.SPECIFIC_DATE
-                                }
-                                filterDatePickerOpen = false
-                            },
-                        ) {
-                            Text("Select", fontWeight = FontWeight.Bold, color = hk.crimsonText)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { filterDatePickerOpen = false }) {
-                            Text("Cancel", color = hk.inkSecondary)
-                        }
-                    },
-                ) {
-                    DatePicker(state = pickerState)
-                }
-            }
+            CustomDateRangePickerDialog(
+                initialStartDate = filterRangeStart ?: sevenDaysAgo,
+                initialEndDate = filterRangeEnd ?: todayDate,
+                minDate = threeMonthsAgo,
+                maxDate = todayDate,
+                calendarSystem = calendarSystem,
+                onDismiss = { filterDatePickerOpen = false },
+                onApply = { start, end ->
+                    filterRangeStart = start
+                    filterRangeEnd = end
+                    dateFilterMode = TxDateFilterMode.CUSTOM_RANGE
+                    filterDatePickerOpen = false
+                },
+            )
         }
 
         val receipt = receiptSettlement
