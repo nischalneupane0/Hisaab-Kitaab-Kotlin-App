@@ -1,5 +1,7 @@
 package com.hisaabkitaab.app.ui.components
 
+import android.view.Gravity
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -33,11 +35,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -89,7 +95,9 @@ val LocalToastController = staticCompositionLocalOf<TopToastController> {
 }
 
 /**
- * Top-sliding floating notification banner:
+ * Top-sliding floating notification banner rendered in a non-focusable, non-modal top Dialog window
+ * so it ALWAYS appears in front of open popups/dialogs (ExpenseDetail, SettleUp, Invite, AlertDialog)
+ * without blocking touches or keyboard focus underneath:
  * - Slides smoothly in from the top of the screen
  * - Auto-dismisses after 3 seconds (pauses while dragging)
  * - Swipe left, right, or upward to the top of the screen to dismiss immediately
@@ -102,6 +110,7 @@ fun TopToastOverlay(
     val active = controller.current
     var rendered by remember { mutableStateOf<TopToastMessage?>(null) }
     var visible by remember { mutableStateOf(false) }
+    var showWindow by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
 
     val offsetX = remember { Animatable(0f) }
@@ -120,9 +129,18 @@ fun TopToastOverlay(
             offsetX.snapTo(0f)
             offsetY.snapTo(0f)
             isDragging = false
+            showWindow = true
+            // Yield 1 frame so the freshly attached top window runs the slide-in transition
+            visible = false
+            delay(16L)
             visible = true
         } else {
             visible = false
+            delay(230L)
+            if (controller.current == null) {
+                showWindow = false
+                rendered = null
+            }
         }
     }
 
@@ -139,28 +157,59 @@ fun TopToastOverlay(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        AnimatedVisibility(
-            visible = visible && rendered != null,
-            enter = slideInVertically(
-                initialOffsetY = { -it - 48 },
-                animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = 380f,
-                ),
-            ) + fadeIn(tween(180)),
-            exit = slideOutVertically(
-                targetOffsetY = { -it - 48 },
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-            ) + fadeOut(tween(180)),
+    val currentRendered = rendered
+    if (!showWindow || currentRendered == null) return
+
+    key(currentRendered.id) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
         ) {
-            val toast = rendered ?: return@AnimatedVisibility
+            val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+            SideEffect {
+                dialogWindow?.let { w ->
+                    w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                    w.setDimAmount(0f)
+                    w.addFlags(
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    )
+                    w.setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+                    w.setLayout(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.WRAP_CONTENT,
+                    )
+                    w.setBackgroundDrawableResource(android.R.color.transparent)
+                }
+            }
+
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                AnimatedVisibility(
+                    visible = visible,
+                    enter = slideInVertically(
+                        initialOffsetY = { -it - 48 },
+                        animationSpec = spring(
+                            dampingRatio = 0.78f,
+                            stiffness = 380f,
+                        ),
+                    ) + fadeIn(tween(180)),
+                    exit = slideOutVertically(
+                        targetOffsetY = { -it - 48 },
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    ) + fadeOut(tween(180)),
+                ) {
+                    val toast = currentRendered
             val hk = LocalHisaabColors.current
             val accentBg = when (toast.kind) {
                 ToastKind.SUCCESS -> hk.settledSoft
@@ -342,6 +391,8 @@ fun TopToastOverlay(
                     }
                 }
             }
+        }
+        }
         }
     }
 }
