@@ -172,9 +172,6 @@ fun AddEditExpenseDialog(
                         fontSize = 17.sp,
                         color = hk.inkPrimary,
                     )
-                    IconButton(onClick = { if (!submitting) onDismiss() }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = hk.inkSecondary, modifier = Modifier.size(HisaabSizes.iconNav))
-                    }
                 }
                 HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
 
@@ -1331,9 +1328,6 @@ fun SettleUpDialog(
                         fontSize = 17.sp,
                         color = hk.inkPrimary,
                     )
-                    IconButton(onClick = { if (!submitting) onDismiss() }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = hk.inkSecondary, modifier = Modifier.size(HisaabSizes.iconNav))
-                    }
                 }
                 HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
 
@@ -1740,18 +1734,16 @@ fun InviteDialog(
                         .fillMaxWidth()
                         .background(hk.cardAlt)
                         .padding(horizontal = 18.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.Start,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Invite to $groupName", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = hk.inkPrimary)
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = hk.inkSecondary, modifier = Modifier.size(HisaabSizes.iconNav))
-                    }
                 }
                 HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
 
                 Column(
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -1862,6 +1854,20 @@ fun InviteDialog(
                         ) {
                             Text(if (adding) "Adding..." else "Add Member to Group", fontWeight = FontWeight.Bold)
                         }
+                    }
+                }
+
+                HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hk.cardAlt)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Close", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = hk.inkSecondary)
                     }
                 }
             }
@@ -1995,9 +2001,6 @@ fun PaymentReceiptDialog(
                         Column {
                             Text("PAYMENT RECEIPT", color = Color(0xFFA7F3D0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                             Text(receiptRef, color = Color.White.copy(alpha = 0.9f), fontFamily = JetBrainsMonoFamily, fontSize = 12.sp)
-                        }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(HisaabSizes.iconNav))
                         }
                     }
 
@@ -2267,9 +2270,6 @@ fun ExpenseDetailDialog(
                                 }
                             }
                         }
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = hk.inkSecondary)
                     }
                 }
                 HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
