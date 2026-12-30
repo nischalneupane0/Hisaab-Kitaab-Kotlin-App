@@ -235,14 +235,13 @@ class ApiClient(
         )
     }
 
-    suspend fun leaveGroup(groupId: String) {
+    suspend fun leaveGroup(groupId: String): LeaveGroupResponse =
         execute(
             "POST",
             "/groups/$groupId/leave",
-            MapSerializer(String.serializer(), JsonElement.serializer()),
+            LeaveGroupResponse.serializer(),
             "{}".toRequestBody(jsonMediaType),
         )
-    }
 
     suspend fun deleteGroup(groupId: String) {
         execute(

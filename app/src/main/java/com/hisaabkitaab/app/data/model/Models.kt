@@ -286,6 +286,14 @@ data class NotificationListResponse(
 )
 
 @Serializable
+data class LeaveGroupResponse(
+    val left: Boolean = true,
+    val groupDeleted: Boolean = false,
+    val promotedAdminMemberId: String? = null,
+    val promotedAdminName: String? = null,
+)
+
+@Serializable
 data class WsEventDto(
     val type: String,
     val groupId: String = "",

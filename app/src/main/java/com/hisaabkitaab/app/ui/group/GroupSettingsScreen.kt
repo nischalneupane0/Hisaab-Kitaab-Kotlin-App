@@ -165,6 +165,17 @@ fun GroupSettingsScreen(
     val activeMemberCount = remember(d?.members) {
         d?.members?.count { it.status != "LEFT" } ?: 0
     }
+    val otherActiveMembers = remember(d?.members, d?.myMemberId) {
+        (d?.members ?: emptyList())
+            .filter { it.status == "ACTIVE" && it.id != d?.myMemberId }
+            .sortedWith(compareBy({ it.joinedAt }, { it.id }))
+    }
+    val isOnlyActiveMember = otherActiveMembers.isEmpty()
+    val nextAdminCandidate = remember(isAdmin, otherActiveMembers) {
+        if (isAdmin && otherActiveMembers.none { it.role == "ADMIN" }) {
+            otherActiveMembers.firstOrNull()
+        } else null
+    }
     val allTransactionsSettled = remember(d?.members, settlements) {
         val membersList = d?.members ?: return@remember false
         val allBalancesZero = membersList.filter { it.status != "LEFT" }.all { it.netBalance == 0L }
@@ -810,7 +821,11 @@ fun GroupSettingsScreen(
                                     color = hk.inkPrimary,
                                 )
                                 Text(
-                                    text = "You'll need a new invite to rejoin.",
+                                    text = when {
+                                        isOnlyActiveMember -> "You're the only member — leaving deletes this group."
+                                        nextAdminCandidate != null -> "Admin role transfers to ${nextAdminCandidate.displayName}."
+                                        else -> "You'll need a new invite to rejoin."
+                                    },
                                     fontSize = 12.sp,
                                     color = hk.inkSecondary,
                                 )
@@ -911,10 +926,23 @@ fun GroupSettingsScreen(
         AlertDialog(
             onDismissRequest = { if (!leavingGroup) leaveConfirmOpen = false },
             containerColor = hk.card,
-            title = { Text("Leave group?", fontWeight = FontWeight.Bold, color = hk.inkPrimary) },
+            title = {
+                Text(
+                    text = if (isOnlyActiveMember) "Leave & delete group?" else "Leave group?",
+                    fontWeight = FontWeight.Bold,
+                    color = hk.inkPrimary,
+                )
+            },
             text = {
                 Text(
-                    "Are you sure you want to leave \"${group.name}\"? All balances are settled. You will need a new invite link to rejoin later.",
+                    text = when {
+                        isOnlyActiveMember ->
+                            "You are the only active member in \"${group.name}\". Leaving will permanently delete this group and revoke its invite links."
+                        nextAdminCandidate != null ->
+                            "Are you sure you want to leave \"${group.name}\"? Admin role will automatically transfer to ${nextAdminCandidate.displayName} (the earliest member to join)."
+                        else ->
+                            "Are you sure you want to leave \"${group.name}\"? All balances are settled. You will need a new invite link to rejoin later."
+                    },
                     color = hk.inkSecondary,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -929,10 +957,17 @@ fun GroupSettingsScreen(
                         leavingGroup = true
                         scope.launch {
                             try {
-                                api.leaveGroup(groupId)
+                                val res = api.leaveGroup(groupId)
                                 cacheStore.removeGroup(groupId)
                                 leaveConfirmOpen = false
-                                toast.show("Left group", "You left \"${group.name}\".", ToastKind.INFO)
+                                when {
+                                    res.groupDeleted ->
+                                        toast.show("Group deleted", "You were the last member, so \"${group.name}\" was deleted.", ToastKind.INFO)
+                                    !res.promotedAdminName.isNullOrBlank() ->
+                                        toast.show("Left group", "You left \"${group.name}\". ${res.promotedAdminName} is now the group admin.", ToastKind.INFO)
+                                    else ->
+                                        toast.show("Left group", "You left \"${group.name}\".", ToastKind.INFO)
+                                }
                                 onGroupRemoved()
                             } catch (e: Exception) {
                                 toast.show("Cannot leave group", e.message ?: "Please try again.", ToastKind.ERROR)
@@ -941,7 +976,16 @@ fun GroupSettingsScreen(
                             }
                         }
                     },
-                ) { Text(if (leavingGroup) "Leaving..." else "Leave Group", fontWeight = FontWeight.Bold) }
+                ) {
+                    Text(
+                        text = when {
+                            leavingGroup -> "Leaving..."
+                            isOnlyActiveMember -> "Leave & Delete"
+                            else -> "Leave Group"
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             },
             dismissButton = {
                 TextButton(enabled = !leavingGroup, onClick = { leaveConfirmOpen = false }) {
