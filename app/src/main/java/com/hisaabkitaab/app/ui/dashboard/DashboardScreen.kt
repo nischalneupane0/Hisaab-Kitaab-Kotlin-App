@@ -597,7 +597,7 @@ fun DashboardScreen(
                         ),
                     )
                     Text(
-                        text = "Hisaab Kitaab v1.0.0",
+                        text = "Hisaab Kitaab v${BuildConfig.VERSION_NAME}",
                         fontSize = 11.sp,
                         color = hk.inkMuted,
                         modifier = Modifier.padding(start = 16.dp, bottom = 4.dp),
