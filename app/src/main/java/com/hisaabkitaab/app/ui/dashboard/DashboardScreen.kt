@@ -110,6 +110,7 @@ fun DashboardScreen(
     onMarkAllNotificationsRead: () -> Unit,
     onOpenGroup: (groupId: String, receiptId: String?, tab: String?, expenseId: String?) -> Unit,
     onOpenQrScanner: () -> Unit,
+    onOpenMyPaymentQrs: () -> Unit,
     onJoinCode: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -391,7 +392,7 @@ fun DashboardScreen(
                 drawerContentColor = hk.inkPrimary,
                 modifier = Modifier.width(304.dp),
             ) {
-                // Crimson Profile Header inside Drawer
+                // Crimson Profile Header inside Drawer (tapping opens My Payment QRs)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -400,6 +401,10 @@ fun DashboardScreen(
                                 listOf(Color(0xFF981926), Color(0xFF6D101A), Color(0xFF3D070E))
                             )
                         )
+                        .clickable {
+                            scope.launch { drawerState.close() }
+                            onOpenMyPaymentQrs()
+                        }
                         .statusBarsPadding()
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -431,6 +436,12 @@ fun DashboardScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Icon(
+                            Icons.Rounded.QrCode2,
+                            contentDescription = "My Payment QRs",
+                            tint = Color(0xFFF6D277),
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
 
@@ -455,6 +466,19 @@ fun DashboardScreen(
                             selectedIconColor = hk.crimsonText,
                             selectedTextColor = hk.crimsonText,
                             selectedBadgeColor = hk.crimsonText,
+                        ),
+                    )
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
+                        label = { Text("My Payment QRs", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenMyPaymentQrs()
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedIconColor = hk.crimsonText,
+                            unselectedTextColor = hk.inkPrimary,
                         ),
                     )
                     NavigationDrawerItem(

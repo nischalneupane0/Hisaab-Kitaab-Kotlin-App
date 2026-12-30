@@ -7,6 +7,7 @@ import com.hisaabkitaab.app.data.model.ExpenseDto
 import com.hisaabkitaab.app.data.model.GroupDetailResponse
 import com.hisaabkitaab.app.data.model.GroupSummaryDto
 import com.hisaabkitaab.app.data.model.NotificationDto
+import com.hisaabkitaab.app.data.model.PaymentQrDto
 import com.hisaabkitaab.app.data.model.SettlementDto
 import com.hisaabkitaab.app.data.remote.ApiClient
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +54,8 @@ class LocalCacheStore(context: Context) {
     private var memoryGroups: List<GroupSummaryDto>? = null
     @Volatile
     private var memoryNotifications: CachedNotifications? = null
+    @Volatile
+    private var memoryPaymentQrs: List<PaymentQrDto>? = null
     private val memoryBundles = ConcurrentHashMap<String, CachedGroupBundle>()
 
     fun warmUp() {
@@ -174,9 +177,30 @@ class LocalCacheStore(context: Context) {
         }
     }
 
+    fun getMyPaymentQrs(): List<PaymentQrDto>? {
+        memoryPaymentQrs?.let { return it }
+        val raw = readEncrypted(KEY_PAYMENT_QRS) ?: return null
+        val parsed = runCatching {
+            json.decodeFromString(ListSerializer(PaymentQrDto.serializer()), raw)
+        }.getOrNull()
+        if (parsed != null) memoryPaymentQrs = parsed
+        return parsed
+    }
+
+    fun saveMyPaymentQrs(qrs: List<PaymentQrDto>) {
+        memoryPaymentQrs = qrs
+        ioScope.launch {
+            val encoded = runCatching {
+                json.encodeToString(ListSerializer(PaymentQrDto.serializer()), qrs)
+            }.getOrNull() ?: return@launch
+            writeEncryptedAsync(KEY_PAYMENT_QRS, encoded)
+        }
+    }
+
     fun clearAll() {
         memoryGroups = null
         memoryNotifications = null
+        memoryPaymentQrs = null
         memoryBundles.clear()
         prefs.edit().clear().apply()
     }
@@ -184,6 +208,7 @@ class LocalCacheStore(context: Context) {
     companion object {
         private const val KEY_GROUPS = "groups_list"
         private const val KEY_NOTIFICATIONS = "notifications_bundle"
+        private const val KEY_PAYMENT_QRS = "my_payment_qrs"
         private const val KEY_GROUP_PREFIX = "group_bundle_"
     }
 }

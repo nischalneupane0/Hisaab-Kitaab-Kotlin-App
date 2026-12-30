@@ -1,14 +1,20 @@
 package com.hisaabkitaab.app.core.media
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -76,10 +82,135 @@ object CoverImageCompressor {
     const val SOFT_TARGET_BYTES = 140 * 1024 // Ideal crisp cover budget (~60-140 KB)
     const val HARD_MAX_BYTES = 200 * 1024    // Trigger gentle resolution step-down above 200 KB
 
+    const val QR_PRIMARY_MAX_EDGE = 960
+    const val QR_FALLBACK_MAX_EDGE = 768
+    const val QR_SOFT_TARGET_BYTES = 110 * 1024 // Crisp scannable QR target (~30-110 KB)
+    const val QR_HARD_MAX_BYTES = 180 * 1024    // Well below the 260 KB API ceiling
+
     private const val PRIMARY_MAX_QUALITY = 84
     private const val PRIMARY_MIN_QUALITY = 62
     private const val FALLBACK_MAX_QUALITY = 80
     private const val FALLBACK_MIN_QUALITY = 56
+    private const val QR_MAX_QUALITY = 86
+    private const val QR_MIN_QUALITY = 64
+
+    /**
+     * Pure JVM-testable proportional resize math that preserves full aspect ratio
+     * while capping the longest edge at [maxEdge].
+     */
+    internal fun computeScaledDimensions(srcWidth: Int, srcHeight: Int, maxEdge: Int): Pair<Int, Int> {
+        if (srcWidth <= 0 || srcHeight <= 0 || maxEdge <= 0) return 1 to 1
+        val largest = max(srcWidth, srcHeight)
+        if (largest <= maxEdge) return srcWidth to srcHeight
+        val scale = maxEdge.toFloat() / largest.toFloat()
+        return (srcWidth * scale).roundToInt().coerceAtLeast(1) to
+            (srcHeight * scale).roundToInt().coerceAtLeast(1)
+    }
+
+    /**
+     * Compresses any user payment QR photo (eSewa, Khalti by IME, Bank) from [uri] on [Dispatchers.IO].
+     *
+     * Preserves the full aspect ratio and scannable quiet zone on a pure white backdrop,
+     * keeping every QR module razor-sharp while shrinking multi-MB screenshots down to ~30-110 KB WebP.
+     */
+    suspend fun compressPaymentQrUri(
+        context: Context,
+        uri: Uri,
+    ): CompressedCoverImage? = withContext(Dispatchers.IO) {
+        runCatching {
+            val decoded = decodeOrientedBitmapForQr(context, uri, maxDecodeDim = 1600)
+                ?: return@runCatching null
+            try {
+                val (w1, h1) = computeScaledDimensions(decoded.width, decoded.height, QR_PRIMARY_MAX_EDGE)
+                val primaryQr = renderQrBitmap(decoded, w1, h1)
+                val primaryResult = try {
+                    compressBitmapAdaptive(
+                        bitmap = primaryQr,
+                        minQuality = QR_MIN_QUALITY,
+                        maxQuality = QR_MAX_QUALITY,
+                        softTargetBytes = QR_SOFT_TARGET_BYTES,
+                    )
+                } finally {
+                    primaryQr.recycle()
+                }
+
+                if (primaryResult != null && primaryResult.sizeBytes <= QR_HARD_MAX_BYTES) {
+                    return@runCatching primaryResult
+                }
+
+                val (w2, h2) = computeScaledDimensions(decoded.width, decoded.height, QR_FALLBACK_MAX_EDGE)
+                val fallbackQr = renderQrBitmap(decoded, w2, h2)
+                val fallbackResult = try {
+                    compressBitmapAdaptive(
+                        bitmap = fallbackQr,
+                        minQuality = 58,
+                        maxQuality = 82,
+                        softTargetBytes = QR_SOFT_TARGET_BYTES,
+                    )
+                } finally {
+                    fallbackQr.recycle()
+                }
+
+                fallbackResult ?: primaryResult
+            } finally {
+                if (!decoded.isRecycled) decoded.recycle()
+            }
+        }.getOrNull()
+    }
+
+    private fun decodeOrientedBitmapForQr(
+        context: Context,
+        uri: Uri,
+        maxDecodeDim: Int,
+    ): Bitmap? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val (tw, th) = computeScaledDimensions(info.size.width, info.size.height, maxDecodeDim)
+                if (tw != info.size.width || th != info.size.height) {
+                    decoder.setTargetSize(tw, th)
+                }
+            }
+        } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var sample = 1
+            while (max(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) >= maxDecodeDim) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            }
+        }
+    }
+
+    private fun renderQrBitmap(
+        source: Bitmap,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): Bitmap {
+        val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        // Crisp white backdrop preserves QR contrast and quiet zone even for transparent PNGs
+        canvas.drawColor(Color.WHITE)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(
+            source,
+            Rect(0, 0, source.width, source.height),
+            Rect(0, 0, targetWidth, targetHeight),
+            paint,
+        )
+        return output
+    }
 
     /**
      * Crops [source] to [srcRect] and compresses it on [Dispatchers.IO] into an optimized
@@ -209,13 +340,14 @@ object CoverImageCompressor {
         bitmap: Bitmap,
         minQuality: Int,
         maxQuality: Int,
+        softTargetBytes: Int = SOFT_TARGET_BYTES,
     ): CompressedCoverImage? {
         val webpFormat = preferredWebpFormat()
 
         val webpOutcome = selectOptimalQuality(
             minQuality = minQuality,
             maxQuality = maxQuality,
-            softTargetBytes = SOFT_TARGET_BYTES,
+            softTargetBytes = softTargetBytes,
             encode = { q -> encodeBitmap(bitmap, webpFormat, q) },
             sizeOf = { it.size },
         )
@@ -234,7 +366,7 @@ object CoverImageCompressor {
         val jpegOutcome = selectOptimalQuality(
             minQuality = minQuality,
             maxQuality = maxQuality,
-            softTargetBytes = SOFT_TARGET_BYTES,
+            softTargetBytes = softTargetBytes,
             encode = { q -> encodeBitmap(bitmap, Bitmap.CompressFormat.JPEG, q) },
             sizeOf = { it.size },
         ) ?: return null

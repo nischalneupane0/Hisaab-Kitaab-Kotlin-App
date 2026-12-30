@@ -268,6 +268,38 @@ class ApiClient(
         )
     }
 
+    // --- Personal Payment QRs (eSewa, Khalti by IME, Bank) ---
+
+    suspend fun listMyPaymentQrs(): MyPaymentQrsResponse =
+        execute("GET", "/payment-qrs/me", MyPaymentQrsResponse.serializer())
+
+    suspend fun uploadMyPaymentQr(
+        method: String,
+        bytes: ByteArray,
+        contentType: String = "image/webp",
+    ): UploadPaymentQrResponse =
+        execute(
+            "PUT",
+            "/payment-qrs/me/${method.trim().uppercase()}",
+            UploadPaymentQrResponse.serializer(),
+            bytes.toRequestBody(contentType.toMediaType()),
+        )
+
+    suspend fun deleteMyPaymentQr(method: String) {
+        execute(
+            "DELETE",
+            "/payment-qrs/me/${method.trim().uppercase()}",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+        )
+    }
+
+    suspend fun getMemberPaymentQrs(groupId: String, memberId: String): MemberPaymentQrsResponse =
+        execute(
+            "GET",
+            "/payment-qrs/groups/$groupId/members/$memberId",
+            MemberPaymentQrsResponse.serializer(),
+        )
+
     suspend fun leaveGroup(groupId: String): LeaveGroupResponse =
         execute(
             "POST",

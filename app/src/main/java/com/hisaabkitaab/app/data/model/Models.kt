@@ -231,6 +231,32 @@ data class CoverUploadResponse(
     val coverUrl: String,
 )
 
+@Immutable
+@Serializable
+data class PaymentQrDto(
+    val method: String,
+    val qrUrl: String,
+    val sizeBytes: Int = 0,
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class MyPaymentQrsResponse(
+    val qrs: List<PaymentQrDto> = emptyList(),
+)
+
+@Serializable
+data class UploadPaymentQrResponse(
+    val qr: PaymentQrDto,
+)
+
+@Serializable
+data class MemberPaymentQrsResponse(
+    val memberId: String = "",
+    val displayName: String = "",
+    val qrs: List<PaymentQrDto> = emptyList(),
+)
+
 @Serializable
 data class InviteCreateResponse(
     val invite: GroupInviteDto,

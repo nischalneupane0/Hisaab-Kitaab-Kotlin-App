@@ -145,4 +145,19 @@ class CoverImageCompressorTest {
         assertEquals(1625, bottomEdge!![1])
         assertEquals(2000, bottomEdge[3])
     }
+
+    @Test
+    fun `computeScaledDimensions preserves QR aspect ratio and caps longest edge`() {
+        // Tall portrait screenshot (1080x2400) -> 432x960
+        assertEquals(432 to 960, CoverImageCompressor.computeScaledDimensions(1080, 2400, 960))
+        // Square high-res QR (2048x2048) -> 960x960
+        assertEquals(960 to 960, CoverImageCompressor.computeScaledDimensions(2048, 2048, 960))
+        // Already smaller than maxEdge (600x600) -> unchanged (never upscales)
+        assertEquals(600 to 600, CoverImageCompressor.computeScaledDimensions(600, 600, 960))
+        // Wide landscape image (1920x960) -> 960x480
+        assertEquals(960 to 480, CoverImageCompressor.computeScaledDimensions(1920, 960, 960))
+        // QR upload caps stay strictly below the 260 KB server ceiling
+        assertTrue(CoverImageCompressor.QR_SOFT_TARGET_BYTES < CoverImageCompressor.QR_HARD_MAX_BYTES)
+        assertTrue(CoverImageCompressor.QR_HARD_MAX_BYTES < 260 * 1024)
+    }
 }

@@ -48,6 +48,7 @@ import com.hisaabkitaab.app.ui.dashboard.DashboardScreen
 import com.hisaabkitaab.app.ui.group.GroupDetailScreen
 import com.hisaabkitaab.app.ui.group.GroupSettingsScreen
 import com.hisaabkitaab.app.ui.join.JoinGroupScreen
+import com.hisaabkitaab.app.ui.profile.MyPaymentQrsScreen
 import com.hisaabkitaab.app.ui.qr.QrScannerScreen
 import com.hisaabkitaab.app.ui.theme.HisaabKitaabTheme
 import com.hisaabkitaab.app.ui.theme.LocalCalendarSystem
@@ -340,6 +341,7 @@ class MainActivity : ComponentActivity() {
                                     navController.navigate("group/$groupId$suffix")
                                 },
                                 onOpenQrScanner = { navController.navigate("qr") },
+                                onOpenMyPaymentQrs = { navController.navigate("profile/payment-qrs") },
                                 onJoinCode = { code -> navController.navigate("join/$code") },
                                 onLogout = {
                                     scope.launch {
@@ -453,6 +455,22 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                         )
+                    }
+
+                    composable("profile/payment-qrs") {
+                        val user = currentUser
+                        if (user == null) {
+                            LaunchedEffect(Unit) {
+                                navController.navigate("auth") { popUpTo(0) { inclusive = true } }
+                            }
+                        } else {
+                            MyPaymentQrsScreen(
+                                api = api,
+                                cacheStore = cacheStore,
+                                user = user,
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
                     }
                 }
 

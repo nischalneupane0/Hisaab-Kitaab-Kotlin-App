@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -45,11 +46,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.hisaabkitaab.app.BuildConfig
 import com.hisaabkitaab.app.core.date.BsDate
 import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.*
+import com.hisaabkitaab.app.core.media.QrGallerySaver
 import com.hisaabkitaab.app.data.model.*
 import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.ui.components.*
@@ -1258,6 +1261,8 @@ fun SettleUpDialog(
     onSettled: (SettlementDto) -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val toast = LocalToastController.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val activeMembers = remember(members) { members.filter { it.status != "LEFT" } }
     val myBalance = remember(activeMembers, myMemberId) {
@@ -1297,6 +1302,77 @@ fun SettleUpDialog(
     val fromMember = activeMembers.firstOrNull { it.id == fromId }
     val toMember = activeMembers.firstOrNull { it.id == toId }
     val isMarkReceived = toMember?.id == myMemberId
+
+    // Fetch receiver's uploaded payment QRs (cached per member for instant method switching)
+    val qrCacheByMember = remember { mutableStateMapOf<String, List<PaymentQrDto>>() }
+    var loadingReceiverQrs by remember { mutableStateOf(false) }
+    var downloadingQr by remember { mutableStateOf(false) }
+    var fullQrPreviewOpen by remember { mutableStateOf(false) }
+
+    val isQrCapableMethod = paymentMethod == "ESEWA" || paymentMethod == "KHALTI" || paymentMethod == "BANK"
+
+    LaunchedEffect(toId, isMarkReceived) {
+        if (toId.isBlank() || isMarkReceived) {
+            loadingReceiverQrs = false
+            return@LaunchedEffect
+        }
+        if (qrCacheByMember.containsKey(toId)) {
+            loadingReceiverQrs = false
+            return@LaunchedEffect
+        }
+        loadingReceiverQrs = true
+        try {
+            val res = api.getMemberPaymentQrs(groupId, toId)
+            qrCacheByMember[toId] = res.qrs
+        } catch (_: Exception) {
+            qrCacheByMember[toId] = emptyList()
+        } finally {
+            loadingReceiverQrs = false
+        }
+    }
+
+    val receiverQrs = qrCacheByMember[toId].orEmpty()
+    val activeReceiverQr = remember(receiverQrs, paymentMethod, isQrCapableMethod) {
+        if (isQrCapableMethod) {
+            receiverQrs.firstOrNull { it.method.equals(paymentMethod, ignoreCase = true) }
+        } else null
+    }
+    val activeReceiverQrUrl = remember(activeReceiverQr?.qrUrl) {
+        api.resolveAssetUrl(activeReceiverQr?.qrUrl)
+    }
+    val selectedMethodLabel = remember(paymentMethod) {
+        PAYMENT_METHOD_OPTIONS.firstOrNull { it.id == paymentMethod }?.label ?: paymentMethod
+    }
+
+    fun triggerDownloadReceiverQr() {
+        val url = activeReceiverQrUrl ?: return
+        val receiverName = toMember?.displayName ?: "Friend"
+        if (downloadingQr) return
+        downloadingQr = true
+        scope.launch {
+            val result = QrGallerySaver.saveQrToGallery(
+                context = context,
+                imageHttpClient = api.imageHttpClient,
+                qrImageUrl = url,
+                displayName = receiverName,
+                methodLabel = selectedMethodLabel,
+            )
+            downloadingQr = false
+            if (result.isSuccess) {
+                toast.show(
+                    title = "QR saved to Gallery!",
+                    body = "Open $selectedMethodLabel and scan from Gallery to pay $receiverName.",
+                    kind = ToastKind.SUCCESS,
+                )
+            } else {
+                toast.show(
+                    title = "Could not save QR",
+                    body = result.exceptionOrNull()?.message ?: "Please try again.",
+                    kind = ToastKind.ERROR,
+                )
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = { if (!submitting) onDismiss() },
@@ -1604,6 +1680,189 @@ fun SettleUpDialog(
                         }
                     }
 
+                    // Receiver's Payment QR Card (shown to payer when paying via eSewa / Khalti / Bank)
+                    if (!isMarkReceived && isQrCapableMethod && toMember != null) {
+                        Surface(
+                            color = hk.cardAlt,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, hk.border, RoundedCornerShape(16.dp)),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                when {
+                                    loadingReceiverQrs -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = hk.settled,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = "Checking ${toMember.displayName}'s $selectedMethodLabel QR...",
+                                                fontSize = 12.sp,
+                                                color = hk.inkSecondary,
+                                            )
+                                        }
+                                    }
+                                    !activeReceiverQrUrl.isNullOrBlank() -> {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                PaymentMethodLogo(method = paymentMethod, size = 20.dp)
+                                                Text(
+                                                    text = "Pay ${toMember.displayName} via $selectedMethodLabel",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = hk.inkPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Text(
+                                                text = "Tap to zoom",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = hk.settledText,
+                                            )
+                                        }
+
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Color.White)
+                                                .border(1.dp, hk.border.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                                                .clickable { fullQrPreviewOpen = true }
+                                                .padding(12.dp),
+                                        ) {
+                                            AsyncImage(
+                                                model = activeReceiverQrUrl,
+                                                contentDescription = "${toMember.displayName} $selectedMethodLabel QR",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 160.dp, max = 210.dp),
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { fullQrPreviewOpen = true },
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, hk.border),
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = hk.card,
+                                                    contentColor = hk.inkPrimary,
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.QrCode2,
+                                                    contentDescription = null,
+                                                    tint = hk.settledText,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("View Full QR", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Button(
+                                                enabled = !downloadingQr,
+                                                onClick = { triggerDownloadReceiverQr() },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = hk.settled,
+                                                    contentColor = Color.White,
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                if (downloadingQr) {
+                                                    CircularProgressIndicator(
+                                                        color = Color.White,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Saving...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                } else {
+                                                    Icon(
+                                                        Icons.Rounded.Download,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                    Spacer(Modifier.width(5.dp))
+                                                    Text("Download QR", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    receiverQrs.isNotEmpty() -> {
+                                        Text(
+                                            text = "${toMember.displayName} hasn't uploaded a $selectedMethodLabel QR yet. Available QRs:",
+                                            fontSize = 12.sp,
+                                            color = hk.inkSecondary,
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            receiverQrs.forEach { qr ->
+                                                val methodId = qr.method.uppercase()
+                                                val label = PAYMENT_METHOD_OPTIONS.firstOrNull { it.id == methodId }?.label ?: methodId
+                                                Surface(
+                                                    onClick = { paymentMethod = methodId },
+                                                    color = hk.card,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier.border(1.dp, hk.border, RoundedCornerShape(10.dp)),
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    ) {
+                                                        PaymentMethodLogo(method = methodId, size = 18.dp)
+                                                        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        Text(
+                                            text = "${toMember.displayName} hasn't uploaded a payment QR yet.",
+                                            fontSize = 12.sp,
+                                            color = hk.inkMuted,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = note,
                         onValueChange = { note = it },
@@ -1683,6 +1942,116 @@ fun SettleUpDialog(
                             if (submitting) "Saving..." else if (isMarkReceived) "Confirm Received" else "Record Payment",
                             fontWeight = FontWeight.Bold,
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    // Full-Screen White-Backed Receiver QR Zoom Dialog
+    if (fullQrPreviewOpen && !activeReceiverQrUrl.isNullOrBlank() && toMember != null) {
+        Dialog(
+            onDismissRequest = { fullQrPreviewOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                color = hk.card,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 390.dp)
+                    .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(hk.cardAlt)
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PaymentMethodLogo(method = paymentMethod, size = 24.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "${toMember.displayName}'s $selectedMethodLabel QR",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp,
+                                color = hk.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Scan or save to Gallery to pay",
+                                fontSize = 11.5.sp,
+                                color = hk.inkSecondary,
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White)
+                            .border(1.dp, hk.border.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                            .padding(14.dp),
+                    ) {
+                        AsyncImage(
+                            model = activeReceiverQrUrl,
+                            contentDescription = "${toMember.displayName} full QR",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 240.dp, max = 380.dp),
+                        )
+                    }
+                    HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(hk.cardAlt)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { fullQrPreviewOpen = false },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, hk.border),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = hk.card,
+                                contentColor = hk.inkSecondary,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Close", fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            enabled = !downloadingQr,
+                            onClick = { triggerDownloadReceiverQr() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = hk.settled,
+                                contentColor = Color.White,
+                            ),
+                            modifier = Modifier.weight(1.3f),
+                        ) {
+                            if (downloadingQr) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Saving...", fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download QR", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
