@@ -45,6 +45,7 @@ import com.hisaabkitaab.app.ui.components.TopToastController
 import com.hisaabkitaab.app.ui.components.TopToastOverlay
 import com.hisaabkitaab.app.ui.dashboard.DashboardScreen
 import com.hisaabkitaab.app.ui.group.GroupDetailScreen
+import com.hisaabkitaab.app.ui.group.GroupSettingsScreen
 import com.hisaabkitaab.app.ui.join.JoinGroupScreen
 import com.hisaabkitaab.app.ui.qr.QrScannerScreen
 import com.hisaabkitaab.app.ui.theme.HisaabKitaabTheme
@@ -396,6 +397,25 @@ class MainActivity : ComponentActivity() {
                             initialExpenseId = expId,
                             focusNonce = nonce,
                             onBack = { navController.popBackStack() },
+                            onOpenSettings = { navController.navigate("group/$gId/settings") },
+                        )
+                    }
+
+                    composable(
+                        route = "group/{groupId}/settings",
+                        arguments = listOf(navArgument("groupId") { type = NavType.StringType }),
+                    ) { entry ->
+                        val gId = entry.arguments?.getString("groupId").orEmpty()
+                        GroupSettingsScreen(
+                            api = api,
+                            cacheStore = cacheStore,
+                            groupId = gId,
+                            onBack = { navController.popBackStack() },
+                            onGroupRemoved = {
+                                navController.navigate("dashboard") {
+                                    popUpTo("dashboard") { inclusive = true }
+                                }
+                            },
                         )
                     }
 
