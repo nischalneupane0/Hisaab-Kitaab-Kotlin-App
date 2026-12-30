@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -608,6 +609,7 @@ fun AnimatedThemeSwitch(
 fun AnimatedCalendarSwitch(
     calendarSystem: CalendarSystem,
     onSelect: (CalendarSystem) -> Unit,
+    thumbAnim: Animatable<Float, AnimationVector1D>,
     modifier: Modifier = Modifier,
 ) {
     val hk = LocalHisaabColors.current
@@ -621,7 +623,6 @@ fun AnimatedCalendarSwitch(
     val currentIsBs by rememberUpdatedState(isBs)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val scope = rememberCoroutineScope()
-    val thumbAnim = remember { Animatable(if (isBs) 1f else 0f) }
     var isDragging by remember { mutableStateOf(false) }
 
     LaunchedEffect(isBs, isDragging) {

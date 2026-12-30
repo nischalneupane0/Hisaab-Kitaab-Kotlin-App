@@ -69,6 +69,8 @@ class MainActivity : ComponentActivity() {
     private var pendingPushNav = mutableStateOf<PendingPushNavigation?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Leave the launch artwork in the system's starting window only.
+        setTheme(R.style.Theme_HisaabKitaab)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),

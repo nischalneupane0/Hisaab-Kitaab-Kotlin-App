@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -393,7 +395,7 @@ fun DashboardScreen(
                 drawerContentColor = hk.inkPrimary,
                 modifier = Modifier.width(304.dp),
             ) {
-                // Crimson Profile Header inside Drawer (tapping opens My Payment QRs)
+                // Profile header
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -402,10 +404,6 @@ fun DashboardScreen(
                                 listOf(Color(0xFF981926), Color(0xFF6D101A), Color(0xFF3D070E))
                             )
                         )
-                        .clickable {
-                            scope.launch { drawerState.close() }
-                            onOpenMyPaymentQrs()
-                        }
                         .statusBarsPadding()
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -529,7 +527,10 @@ fun DashboardScreen(
                         )
                     }
 
-                    // Animated AD / BS Date Calendar Toggle Row (matches Light/Dark switch shape & size)
+                    // The icon tracks the thumb during both taps and drags.
+                    val calendarThumb = remember {
+                        Animatable(if (calendarSystem == CalendarSystem.BS) 1f else 0f)
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -550,7 +551,7 @@ fun DashboardScreen(
                             Icon(
                                 imageVector = Icons.Rounded.CalendarMonth,
                                 contentDescription = null,
-                                tint = hk.settledText,
+                                tint = lerp(hk.crimsonText, hk.settledText, calendarThumb.value.coerceIn(0f, 1f)),
                                 modifier = Modifier.size(HisaabSizes.iconNav),
                             )
                             Text("Date Calendar", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = hk.inkPrimary)
@@ -558,6 +559,7 @@ fun DashboardScreen(
                         AnimatedCalendarSwitch(
                             calendarSystem = calendarSystem,
                             onSelect = onSelectCalendar,
+                            thumbAnim = calendarThumb,
                         )
                     }
 

@@ -1,3 +1,10 @@
 <resources>
     <color name="ic_launcher_background">#FFFFFF</color>
+
+    <!-- Match the canvas and brand colors in LightHisaabColors. -->
+    <color name="launch_canvas">#F6F1E7</color>
+    <color name="launch_hisaab">#B3202E</color>
+    <color name="launch_kitaab">#0A6E4B</color>
+    <color name="launch_cover">#B3202E</color>
+    <color name="launch_spine">#8C1622</color>
 </resources>

@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +44,7 @@ import com.hisaabkitaab.app.ui.components.OfflineModeBanner
 import com.hisaabkitaab.app.ui.components.PaymentMethodLogo
 import com.hisaabkitaab.app.ui.components.QrCropDialog
 import com.hisaabkitaab.app.ui.components.ToastKind
+import com.hisaabkitaab.app.ui.theme.HisaabColors
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import com.hisaabkitaab.app.ui.theme.LocalIsOnline
@@ -52,7 +54,7 @@ private data class QrPlatformSpec(
     val id: String,
     val label: String,
     val subtitle: String,
-    val accentColor: Color,
+    val outline: (HisaabColors) -> Color,
 )
 
 private val QR_PLATFORMS = listOf(
@@ -60,19 +62,19 @@ private val QR_PLATFORMS = listOf(
         id = "ESEWA",
         label = "eSewa",
         subtitle = "Upload your eSewa receive QR",
-        accentColor = Color(0xFF41A124),
+        outline = { lerp(Color(0xFF287719), Color(0xFF77D957), it.darkProgress) },
     ),
     QrPlatformSpec(
         id = "KHALTI",
         label = "Khalti by IME",
         subtitle = "Upload your Khalti by IME receive QR",
-        accentColor = Color(0xFF5C2D91),
+        outline = { it.crimsonText },
     ),
     QrPlatformSpec(
         id = "BANK",
         label = "Bank Transfer",
         subtitle = "Fonepay / Mobile Banking / ConnectIPS QR",
-        accentColor = Color(0xFF1D4ED8),
+        outline = { lerp(Color(0xFF1D4ED8), Color(0xFF82AEFF), it.darkProgress) },
     ),
 )
 
@@ -321,13 +323,8 @@ fun MyPaymentQrsScreen(
                     Surface(
                         color = hk.card,
                         shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                width = if (qrDto != null) 1.5.dp else 1.dp,
-                                color = if (qrDto != null) spec.accentColor.copy(alpha = 0.55f) else hk.border.copy(alpha = 0.7f),
-                                shape = RoundedCornerShape(18.dp),
-                            ),
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.5.dp, spec.outline(hk)),
                     ) {
                         Column(
                             modifier = Modifier

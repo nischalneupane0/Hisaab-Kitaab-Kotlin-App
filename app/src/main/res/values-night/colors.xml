@@ -1,0 +1,8 @@
+<resources>
+    <!-- Match the canvas and brand colors in DarkHisaabColors. -->
+    <color name="launch_canvas">#0E0B0B</color>
+    <color name="launch_hisaab">#FF4D5E</color>
+    <color name="launch_kitaab">#22E584</color>
+    <color name="launch_cover">#D92B3E</color>
+    <color name="launch_spine">#A31B2A</color>
+</resources>

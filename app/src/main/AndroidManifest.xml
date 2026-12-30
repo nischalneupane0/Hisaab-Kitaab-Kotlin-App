@@ -54,6 +54,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:theme="@style/Theme.HisaabKitaab.Starting"
             android:exported="true"
             android:configChanges="uiMode"
             android:launchMode="singleTop"
