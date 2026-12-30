@@ -18,6 +18,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -85,8 +86,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 private enum class GroupTab { EXPENSES, MEMBERS, SETTLEMENTS, ACTIVITY }
+private enum class TxDateFilterMode { ALL, TODAY, DAYS_7, DAYS_30, MONTHS_3, SPECIFIC_DATE }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -161,6 +166,10 @@ fun GroupDetailScreen(
     }
     var oneGoMode by remember { mutableStateOf(false) }
     var preferredCollectorId by remember { mutableStateOf<String?>(null) }
+
+    var dateFilterMode by remember(groupId) { mutableStateOf(TxDateFilterMode.ALL) }
+    var filterSpecificDate by remember(groupId) { mutableStateOf<LocalDate?>(null) }
+    var filterDatePickerOpen by remember { mutableStateOf(false) }
 
     var expenseDialogOpen by remember { mutableStateOf(false) }
     var editingExpense by remember { mutableStateOf<ExpenseDto?>(null) }
@@ -500,6 +509,12 @@ fun GroupDetailScreen(
                 ?: activeMembers.firstOrNull { it.id != myMemberId }
         }
 
+        // Date filter window: last 3 months up to today (inclusive)
+        val todayDate = remember { LocalDate.now() }
+        val sevenDaysAgo = remember(todayDate) { todayDate.minusDays(6) }
+        val thirtyDaysAgo = remember(todayDate) { todayDate.minusDays(29) }
+        val threeMonthsAgo = remember(todayDate) { todayDate.minusMonths(3) }
+
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = { loadAll(isPullRefresh = true) },
@@ -545,6 +560,7 @@ fun GroupDetailScreen(
                 }
                 ExpenseCardUi(
                     expense = exp,
+                    localDate = NepaliDateConverter.toLocalDate(exp.expenseDate),
                     category = cat,
                     formattedTotal = CurrencyFormatter.format(exp.totalAmount, currency),
                     formattedDate = formattedDate,
@@ -562,6 +578,40 @@ fun GroupDetailScreen(
             }
         }
 
+        fun matchesDateFilter(date: LocalDate?): Boolean {
+            if (dateFilterMode == TxDateFilterMode.ALL) return true
+            if (date == null) return false
+            return when (dateFilterMode) {
+                TxDateFilterMode.ALL -> true
+                TxDateFilterMode.TODAY -> date == todayDate
+                TxDateFilterMode.DAYS_7 -> !date.isBefore(sevenDaysAgo) && !date.isAfter(todayDate)
+                TxDateFilterMode.DAYS_30 -> !date.isBefore(thirtyDaysAgo) && !date.isAfter(todayDate)
+                TxDateFilterMode.MONTHS_3 -> !date.isBefore(threeMonthsAgo) && !date.isAfter(todayDate)
+                TxDateFilterMode.SPECIFIC_DATE -> filterSpecificDate?.let { date == it } ?: true
+            }
+        }
+
+        val filteredExpenseCards = remember(expenseCards, dateFilterMode, filterSpecificDate, todayDate) {
+            if (dateFilterMode == TxDateFilterMode.ALL) expenseCards
+            else expenseCards.filter { matchesDateFilter(it.localDate) }
+        }
+        val filteredSettlements = remember(settlements, dateFilterMode, filterSpecificDate, todayDate) {
+            if (dateFilterMode == TxDateFilterMode.ALL) settlements
+            else settlements.filter { matchesDateFilter(NepaliDateConverter.toLocalDate(it.createdAt)) }
+        }
+        val activeFilterLabel = remember(dateFilterMode, filterSpecificDate, todayDate, calendarSystem) {
+            when (dateFilterMode) {
+                TxDateFilterMode.ALL -> null
+                TxDateFilterMode.TODAY -> "Today (${NepaliDateConverter.formatLocalDate(todayDate, calendarSystem)})"
+                TxDateFilterMode.DAYS_7 -> "Last 7 days"
+                TxDateFilterMode.DAYS_30 -> "Last 30 days"
+                TxDateFilterMode.MONTHS_3 -> "Last 3 months"
+                TxDateFilterMode.SPECIFIC_DATE -> filterSpecificDate?.let {
+                    NepaliDateConverter.formatLocalDate(it, calendarSystem)
+                }
+            }
+        }
+
         val listState = rememberLazyListState()
 
         // Progressive pagination windows so long groups render instantaneously and scroll at locked 60/120fps
@@ -569,8 +619,8 @@ fun GroupDetailScreen(
         var visibleSettlementsCount by remember(groupId) { mutableIntStateOf(15) }
         var visibleActivityCount by remember(groupId) { mutableIntStateOf(20) }
 
-        // Reset tab page windows cleanly when switching tabs so tab transitions are instantaneous
-        LaunchedEffect(selectedTab, groupId) {
+        // Reset tab page windows cleanly when switching tabs or date filters
+        LaunchedEffect(selectedTab, groupId, dateFilterMode, filterSpecificDate) {
             when (selectedTab) {
                 GroupTab.EXPENSES -> if (visibleExpensesCount > 15) visibleExpensesCount = 15
                 GroupTab.SETTLEMENTS -> if (visibleSettlementsCount > 15) visibleSettlementsCount = 15
@@ -579,18 +629,18 @@ fun GroupDetailScreen(
             }
         }
 
-        val visibleExpenses = remember(expenseCards, visibleExpensesCount) {
-            expenseCards.take(visibleExpensesCount)
+        val visibleExpenses = remember(filteredExpenseCards, visibleExpensesCount) {
+            filteredExpenseCards.take(visibleExpensesCount)
         }
-        val visibleSettlements = remember(settlements, visibleSettlementsCount) {
-            settlements.take(visibleSettlementsCount)
+        val visibleSettlements = remember(filteredSettlements, visibleSettlementsCount) {
+            filteredSettlements.take(visibleSettlementsCount)
         }
         val visibleActivities = remember(data.activityLogs, visibleActivityCount) {
             data.activityLogs.take(visibleActivityCount)
         }
 
-        val hasMoreExpenses = expenseCards.size > visibleExpensesCount
-        val hasMoreSettlements = settlements.size > visibleSettlementsCount
+        val hasMoreExpenses = filteredExpenseCards.size > visibleExpensesCount
+        val hasMoreSettlements = filteredSettlements.size > visibleSettlementsCount
         val hasMoreActivity = data.activityLogs.size > visibleActivityCount
         val hasMoreActiveTab = when (selectedTab) {
             GroupTab.EXPENSES -> hasMoreExpenses
@@ -1272,17 +1322,182 @@ fun GroupDetailScreen(
                 }
             }
 
+            // Transaction Date Filter Bar (last 3 months up to today — shown on Expenses & Settled tabs)
+            if (selectedTab == GroupTab.EXPENSES || selectedTab == GroupTab.SETTLEMENTS) {
+                item(key = "tx_date_filter", contentType = "filter") {
+                    Column(
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(hk.card)
+                            .border(1.dp, hk.border.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            listOf(
+                                TxDateFilterMode.ALL to "All",
+                                TxDateFilterMode.TODAY to "Today",
+                                TxDateFilterMode.DAYS_7 to "7d",
+                                TxDateFilterMode.DAYS_30 to "30d",
+                                TxDateFilterMode.MONTHS_3 to "3 Months",
+                            ).forEach { (mode, label) ->
+                                val active = dateFilterMode == mode
+                                Text(
+                                    text = label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) Color.White else hk.inkPrimary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) hk.crimson else hk.cardAlt)
+                                        .border(
+                                            1.dp,
+                                            if (active) hk.crimson else hk.border.copy(alpha = 0.7f),
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable {
+                                            dateFilterMode = mode
+                                            if (mode != TxDateFilterMode.SPECIFIC_DATE) {
+                                                filterSpecificDate = null
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+
+                            // Pick specific date button (bounded to last 3 months up to today)
+                            val dateActive = dateFilterMode == TxDateFilterMode.SPECIFIC_DATE && filterSpecificDate != null
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (dateActive) hk.crimsonSoft else hk.cardAlt)
+                                    .border(
+                                        1.dp,
+                                        if (dateActive) hk.crimson else hk.border.copy(alpha = 0.7f),
+                                        RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable { filterDatePickerOpen = true }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CalendarMonth,
+                                    contentDescription = "Pick filter date",
+                                    tint = if (dateActive) hk.crimsonText else hk.inkSecondary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (dateActive) {
+                                        NepaliDateConverter.formatLocalDate(filterSpecificDate!!, calendarSystem)
+                                    } else {
+                                        "Pick Date"
+                                    },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (dateActive) hk.crimsonText else hk.inkPrimary,
+                                )
+                            }
+                        }
+
+                        if (activeFilterLabel != null) {
+                            val count = if (selectedTab == GroupTab.EXPENSES) filteredExpenseCards.size else filteredSettlements.size
+                            val totalMinor = if (selectedTab == GroupTab.EXPENSES) {
+                                filteredExpenseCards.sumOf { it.expense.totalAmount }
+                            } else {
+                                filteredSettlements.sumOf { it.amount }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "$activeFilterLabel · $count ${
+                                            if (selectedTab == GroupTab.EXPENSES) {
+                                                if (count == 1) "expense" else "expenses"
+                                            } else {
+                                                if (count == 1) "payment" else "payments"
+                                            }
+                                        }",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = hk.crimsonText,
+                                    )
+                                    Text(
+                                        text = "Total: ${CurrencyFormatter.format(totalMinor, currency)}",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = hk.inkPrimary,
+                                    )
+                                }
+                                Text(
+                                    text = "Clear",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = hk.inkPrimary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(hk.cardAlt)
+                                        .border(1.dp, hk.border, RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            dateFilterMode = TxDateFilterMode.ALL
+                                            filterSpecificDate = null
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Tab Content (Progressive Windowed Lists + Skippable Flat Cards)
             when (selectedTab) {
                 GroupTab.EXPENSES -> {
-                    if (expenses.isEmpty()) {
+                    if (filteredExpenseCards.isEmpty()) {
                         item(key = "empty_expenses", contentType = "empty") {
-                            Text(
-                                "No expenses yet. Tap + Expense to log the first one!",
-                                color = hk.inkMuted,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(24.dp),
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = if (activeFilterLabel != null) {
+                                        "No expenses found for $activeFilterLabel."
+                                    } else {
+                                        "No expenses yet. Tap + Add Expense to log the first one!"
+                                    },
+                                    color = hk.inkMuted,
+                                    fontSize = 13.sp,
+                                )
+                                if (activeFilterLabel != null) {
+                                    Button(
+                                        onClick = {
+                                            dateFilterMode = TxDateFilterMode.ALL
+                                            filterSpecificDate = null
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                                        shape = RoundedCornerShape(10.dp),
+                                    ) {
+                                        Text("Show All Expenses", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     } else {
                         items(visibleExpenses, key = { it.expense.id }, contentType = { "expense_card" }) { ui ->
@@ -1305,7 +1520,7 @@ fun GroupDetailScreen(
                         if (hasMoreExpenses) {
                             item(key = "expenses_load_more", contentType = "load_more") {
                                 LoadMoreShimmerCard(
-                                    label = "Loading more expenses (${visibleExpenses.size} of ${expenseCards.size})...",
+                                    label = "Loading more expenses (${visibleExpenses.size} of ${filteredExpenseCards.size})...",
                                     modifier = Modifier
                                         .padding(horizontal = 14.dp)
                                         .clickable { visibleExpensesCount += 15 },
@@ -1326,9 +1541,37 @@ fun GroupDetailScreen(
                 }
 
                 GroupTab.SETTLEMENTS -> {
-                    if (settlements.isEmpty()) {
+                    if (filteredSettlements.isEmpty()) {
                         item(key = "empty_settlements", contentType = "empty") {
-                            Text("No settlements recorded yet.", color = hk.inkMuted, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = if (activeFilterLabel != null) {
+                                        "No settlements found for $activeFilterLabel."
+                                    } else {
+                                        "No settlements recorded yet."
+                                    },
+                                    color = hk.inkMuted,
+                                    fontSize = 13.sp,
+                                )
+                                if (activeFilterLabel != null) {
+                                    Button(
+                                        onClick = {
+                                            dateFilterMode = TxDateFilterMode.ALL
+                                            filterSpecificDate = null
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                                        shape = RoundedCornerShape(10.dp),
+                                    ) {
+                                        Text("Show All Settlements", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     } else {
                         items(visibleSettlements, key = { it.id }, contentType = { "settlement_card" }) { s ->
@@ -1344,7 +1587,7 @@ fun GroupDetailScreen(
                         if (hasMoreSettlements) {
                             item(key = "settlements_load_more", contentType = "load_more") {
                                 LoadMoreShimmerCard(
-                                    label = "Loading more payments (${visibleSettlements.size} of ${settlements.size})...",
+                                    label = "Loading more payments (${visibleSettlements.size} of ${filteredSettlements.size})...",
                                     modifier = Modifier
                                         .padding(horizontal = 14.dp)
                                         .clickable { visibleSettlementsCount += 12 },
@@ -1852,6 +2095,73 @@ fun GroupDetailScreen(
             )
         }
 
+        if (filterDatePickerOpen) {
+            val initialFilterDate = filterSpecificDate ?: todayDate
+            if (calendarSystem == CalendarSystem.BS) {
+                BsDatePickerDialog(
+                    initialDate = initialFilterDate,
+                    minDate = threeMonthsAgo,
+                    onDismiss = { filterDatePickerOpen = false },
+                    onSelect = { picked ->
+                        filterSpecificDate = picked
+                        dateFilterMode = TxDateFilterMode.SPECIFIC_DATE
+                        filterDatePickerOpen = false
+                    },
+                )
+            } else {
+                val minMillis = remember(threeMonthsAgo) {
+                    threeMonthsAgo.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+                }
+                val maxMillis = remember(todayDate) {
+                    todayDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+                }
+                val initialMillis = remember(initialFilterDate, threeMonthsAgo, todayDate) {
+                    val clamped = initialFilterDate.coerceAtMost(todayDate).let {
+                        if (it.isBefore(threeMonthsAgo)) threeMonthsAgo else it
+                    }
+                    clamped.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+                }
+                val pickerState = rememberDatePickerState(
+                    initialSelectedDateMillis = initialMillis,
+                    yearRange = threeMonthsAgo.year..todayDate.year,
+                    selectableDates = object : SelectableDates {
+                        override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                            utcTimeMillis in minMillis..maxMillis
+
+                        override fun isSelectableYear(year: Int): Boolean =
+                            year in threeMonthsAgo.year..todayDate.year
+                    },
+                )
+                DatePickerDialog(
+                    onDismissRequest = { filterDatePickerOpen = false },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                pickerState.selectedDateMillis?.let { millis ->
+                                    val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                                    val clamped = picked.coerceAtMost(todayDate).let {
+                                        if (it.isBefore(threeMonthsAgo)) threeMonthsAgo else it
+                                    }
+                                    filterSpecificDate = clamped
+                                    dateFilterMode = TxDateFilterMode.SPECIFIC_DATE
+                                }
+                                filterDatePickerOpen = false
+                            },
+                        ) {
+                            Text("Select", fontWeight = FontWeight.Bold, color = hk.crimsonText)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { filterDatePickerOpen = false }) {
+                            Text("Cancel", color = hk.inkSecondary)
+                        }
+                    },
+                ) {
+                    DatePicker(state = pickerState)
+                }
+            }
+        }
+
         val receipt = receiptSettlement
         if (receipt != null) {
             PaymentReceiptDialog(
@@ -1972,6 +2282,7 @@ private fun TransferRowCard(
 @Immutable
 private data class ExpenseCardUi(
     val expense: ExpenseDto,
+    val localDate: LocalDate?,
     val category: ExpenseCategoryUi,
     val formattedTotal: String,
     val formattedDate: String,

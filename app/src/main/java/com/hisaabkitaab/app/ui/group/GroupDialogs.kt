@@ -795,8 +795,9 @@ fun AddEditExpenseDialog(
 }
 
 @Composable
-private fun BsDatePickerDialog(
+internal fun BsDatePickerDialog(
     initialDate: LocalDate,
+    minDate: LocalDate? = null,
     onDismiss: () -> Unit,
     onSelect: (LocalDate) -> Unit,
 ) {
@@ -805,8 +806,15 @@ private fun BsDatePickerDialog(
     val todayBs = remember(todayAd) {
         NepaliDateConverter.adToBs(todayAd) ?: BsDate(2083, 9, 15, "Poush")
     }
-    val initialBs = remember(initialDate, todayAd) {
-        NepaliDateConverter.adToBs(initialDate.coerceAtMost(todayAd)) ?: todayBs
+    val minBs = remember(minDate) {
+        minDate?.let { NepaliDateConverter.adToBs(it) }
+    }
+    val clampedInitial = remember(initialDate, todayAd, minDate) {
+        val maxClamped = initialDate.coerceAtMost(todayAd)
+        if (minDate != null && maxClamped.isBefore(minDate)) minDate else maxClamped
+    }
+    val initialBs = remember(clampedInitial) {
+        NepaliDateConverter.adToBs(clampedInitial) ?: todayBs
     }
 
     var viewYear by remember(initialBs) { mutableIntStateOf(initialBs.year) }
@@ -826,14 +834,21 @@ private fun BsDatePickerDialog(
         val firstAd = NepaliDateConverter.bsToAd(viewYear, viewMonth, 1)
         if (firstAd == null) 0 else firstAd.dayOfWeek.value % 7
     }
-    val pickedAd = remember(pickedYear, pickedMonth, pickedDay, todayAd) {
-        (NepaliDateConverter.bsToAd(pickedYear, pickedMonth, pickedDay) ?: initialDate).coerceAtMost(todayAd)
+    val pickedAd = remember(pickedYear, pickedMonth, pickedDay, todayAd, minDate) {
+        val raw = (NepaliDateConverter.bsToAd(pickedYear, pickedMonth, pickedDay) ?: clampedInitial)
+            .coerceAtMost(todayAd)
+        if (minDate != null && raw.isBefore(minDate)) minDate else raw
     }
+    val minSelectableYear = (minBs?.year ?: NepaliDateConverter.MIN_BS_YEAR).coerceAtLeast(NepaliDateConverter.MIN_BS_YEAR)
     val monthNames = NepaliDateConverter.bsMonthNames
-    val yearOptions = remember(todayBs.year) {
-        (todayBs.year downTo NepaliDateConverter.MIN_BS_YEAR).toList()
+    val yearOptions = remember(todayBs.year, minSelectableYear) {
+        (todayBs.year downTo minSelectableYear).toList()
     }
-    val canPrev = viewYear > NepaliDateConverter.MIN_BS_YEAR || viewMonth > 1
+    val canPrev = if (minBs != null) {
+        viewYear > minBs.year || (viewYear == minBs.year && viewMonth > minBs.month)
+    } else {
+        viewYear > NepaliDateConverter.MIN_BS_YEAR || viewMonth > 1
+    }
     val canNext = viewYear < todayBs.year || (viewYear == todayBs.year && viewMonth < todayBs.month)
 
     Dialog(
@@ -991,17 +1006,19 @@ private fun BsDatePickerDialog(
                             ) {
                                 monthNames.forEachIndexed { idx, name ->
                                     val mNum = idx + 1
-                                    val monthInFuture = viewYear == todayBs.year && mNum > todayBs.month
+                                    val monthDisabled =
+                                        (viewYear == todayBs.year && mNum > todayBs.month) ||
+                                        (minBs != null && viewYear == minBs.year && mNum < minBs.month)
                                     val isCurrentMonth = mNum == viewMonth
                                     DropdownMenuItem(
-                                        enabled = !monthInFuture,
+                                        enabled = !monthDisabled,
                                         modifier = Modifier.background(if (isCurrentMonth) hk.crimsonSoft.copy(alpha = 0.6f) else Color.Transparent),
                                         text = {
                                             Text(
                                                 text = name,
                                                 fontWeight = if (isCurrentMonth) FontWeight.ExtraBold else FontWeight.Medium,
                                                 color = when {
-                                                    monthInFuture -> hk.inkMuted.copy(alpha = 0.35f)
+                                                    monthDisabled -> hk.inkMuted.copy(alpha = 0.35f)
                                                     isCurrentMonth -> hk.crimsonText
                                                     else -> hk.inkPrimary
                                                 },
@@ -1011,7 +1028,7 @@ private fun BsDatePickerDialog(
                                             { Icon(Icons.Rounded.Check, null, tint = hk.crimsonText, modifier = Modifier.size(16.dp)) }
                                         } else null,
                                         onClick = {
-                                            if (!monthInFuture) {
+                                            if (!monthDisabled) {
                                                 viewMonth = mNum
                                                 monthMenuOpen = false
                                             }
@@ -1077,6 +1094,8 @@ private fun BsDatePickerDialog(
                                             viewYear = yr
                                             if (yr == todayBs.year && viewMonth > todayBs.month) {
                                                 viewMonth = todayBs.month
+                                            } else if (minBs != null && yr == minBs.year && viewMonth < minBs.month) {
+                                                viewMonth = minBs.month
                                             }
                                             yearMenuOpen = false
                                         },
@@ -1147,6 +1166,12 @@ private fun BsDatePickerDialog(
                                     val isFuture = viewYear > todayBs.year ||
                                         (viewYear == todayBs.year && viewMonth > todayBs.month) ||
                                         (viewYear == todayBs.year && viewMonth == todayBs.month && dayNum > todayBs.day)
+                                    val isBeforeMin = minBs != null && (
+                                        viewYear < minBs.year ||
+                                            (viewYear == minBs.year && viewMonth < minBs.month) ||
+                                            (viewYear == minBs.year && viewMonth == minBs.month && dayNum < minBs.day)
+                                        )
+                                    val isDisabled = isFuture || isBeforeMin
                                     val isSaturday = c == 6
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -1156,7 +1181,7 @@ private fun BsDatePickerDialog(
                                             .clip(CircleShape)
                                             .background(
                                                 when {
-                                                    isSelected && !isFuture -> hk.crimson
+                                                    isSelected && !isDisabled -> hk.crimson
                                                     isToday -> hk.settledSoft
                                                     else -> Color.Transparent
                                                 }
@@ -1166,7 +1191,7 @@ private fun BsDatePickerDialog(
                                                     Modifier.border(1.5.dp, hk.settled, CircleShape)
                                                 } else Modifier
                                             )
-                                            .clickable(enabled = !isFuture) {
+                                            .clickable(enabled = !isDisabled) {
                                                 pickedYear = viewYear
                                                 pickedMonth = viewMonth
                                                 pickedDay = dayNum
@@ -1177,7 +1202,7 @@ private fun BsDatePickerDialog(
                                             fontSize = 13.sp,
                                             fontWeight = if (isSelected || isToday) FontWeight.ExtraBold else FontWeight.SemiBold,
                                             color = when {
-                                                isFuture -> hk.inkMuted.copy(alpha = 0.28f)
+                                                isDisabled -> hk.inkMuted.copy(alpha = 0.28f)
                                                 isSelected -> Color.White
                                                 isToday -> hk.settledText
                                                 isSaturday -> hk.crimsonText
