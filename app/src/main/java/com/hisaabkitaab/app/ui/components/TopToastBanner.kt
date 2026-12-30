@@ -1,0 +1,298 @@
+package com.hisaabkitaab.app.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+enum class ToastKind {
+    SUCCESS,
+    INFO,
+    ERROR,
+}
+
+@Immutable
+data class TopToastMessage(
+    val id: Long,
+    val title: String,
+    val body: String? = null,
+    val kind: ToastKind = ToastKind.SUCCESS,
+)
+
+@Stable
+class TopToastController {
+    private var nextId = 1L
+    var current by mutableStateOf<TopToastMessage?>(null)
+        private set
+
+    fun show(
+        title: String,
+        body: String? = null,
+        kind: ToastKind = ToastKind.SUCCESS,
+    ) {
+        current = TopToastMessage(
+            id = nextId++,
+            title = title,
+            body = body?.takeIf { it.isNotBlank() },
+            kind = kind,
+        )
+    }
+
+    fun dismiss(id: Long? = null) {
+        if (id == null || current?.id == id) {
+            current = null
+        }
+    }
+}
+
+val LocalToastController = staticCompositionLocalOf<TopToastController> {
+    error("LocalToastController not provided")
+}
+
+/**
+ * Top-sliding floating notification banner:
+ * - Slides smoothly in from the top of the screen
+ * - Auto-dismisses after 3 seconds (pauses while dragging)
+ * - Swipe left or right to dismiss immediately with smooth fling physics
+ */
+@Composable
+fun TopToastOverlay(
+    controller: TopToastController,
+    modifier: Modifier = Modifier,
+) {
+    val active = controller.current
+    var rendered by remember { mutableStateOf<TopToastMessage?>(null) }
+    var visible by remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    val offsetX = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 84.dp.toPx() }
+    val offscreenPx = with(density) { 420.dp.toPx() }
+
+    LaunchedEffect(active?.id) {
+        if (active != null) {
+            rendered = active
+            offsetX.snapTo(0f)
+            isDragging = false
+            visible = true
+        } else {
+            visible = false
+        }
+    }
+
+    // Auto-dismiss after 3 seconds whenever visible and not actively dragged
+    LaunchedEffect(active?.id, isDragging) {
+        val id = active?.id ?: return@LaunchedEffect
+        if (!isDragging) {
+            delay(3000L)
+            if (controller.current?.id == id && !isDragging) {
+                visible = false
+                delay(240L)
+                controller.dismiss(id)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        AnimatedVisibility(
+            visible = visible && rendered != null,
+            enter = slideInVertically(
+                initialOffsetY = { -it - 48 },
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = 380f,
+                ),
+            ) + fadeIn(tween(180)),
+            exit = slideOutVertically(
+                targetOffsetY = { -it - 48 },
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+            ) + fadeOut(tween(180)),
+        ) {
+            val toast = rendered ?: return@AnimatedVisibility
+            val hk = LocalHisaabColors.current
+            val accentBg = when (toast.kind) {
+                ToastKind.SUCCESS -> hk.settledSoft
+                ToastKind.INFO -> hk.brassSoft
+                ToastKind.ERROR -> hk.crimsonSoft
+            }
+            val accentTint = when (toast.kind) {
+                ToastKind.SUCCESS -> hk.settledText
+                ToastKind.INFO -> hk.brassText
+                ToastKind.ERROR -> hk.crimsonText
+            }
+            val borderColor = when (toast.kind) {
+                ToastKind.SUCCESS -> hk.settled.copy(alpha = 0.55f)
+                ToastKind.INFO -> hk.brass.copy(alpha = 0.6f)
+                ToastKind.ERROR -> hk.crimson.copy(alpha = 0.65f)
+            }
+            val icon = when (toast.kind) {
+                ToastKind.SUCCESS -> Icons.Rounded.CheckCircle
+                ToastKind.INFO -> Icons.Rounded.NotificationsActive
+                ToastKind.ERROR -> Icons.Rounded.ErrorOutline
+            }
+
+            val swipeAlpha = (1f - (abs(offsetX.value) / (offscreenPx * 0.75f))).coerceIn(0.15f, 1f)
+
+            Surface(
+                color = hk.card,
+                shape = RoundedCornerShape(18.dp),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                    .graphicsLayer { alpha = swipeAlpha }
+                    .border(1.2.dp, borderColor, RoundedCornerShape(18.dp))
+                    .pointerInput(toast.id) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { isDragging = true },
+                            onDragCancel = {
+                                isDragging = false
+                                scope.launch {
+                                    offsetX.animateTo(
+                                        0f,
+                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 420f),
+                                    )
+                                }
+                            },
+                            onDragEnd = {
+                                val currentX = offsetX.value
+                                if (abs(currentX) >= dismissThresholdPx) {
+                                    val target = if (currentX > 0f) offscreenPx else -offscreenPx
+                                    scope.launch {
+                                        offsetX.animateTo(target, tween(170, easing = FastOutSlowInEasing))
+                                        visible = false
+                                        isDragging = false
+                                        controller.dismiss(toast.id)
+                                    }
+                                } else {
+                                    isDragging = false
+                                    scope.launch {
+                                        offsetX.animateTo(
+                                            0f,
+                                            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 420f),
+                                        )
+                                    }
+                                }
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                scope.launch {
+                                    offsetX.snapTo(offsetX.value + dragAmount)
+                                }
+                            },
+                        )
+                    },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(accentBg),
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = accentTint,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            text = toast.title,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = hk.inkPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!toast.body.isNullOrBlank()) {
+                            Text(
+                                text = toast.body,
+                                fontSize = 12.sp,
+                                color = hk.inkSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                visible = false
+                                delay(200L)
+                                controller.dismiss(toast.id)
+                            }
+                        },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Dismiss",
+                            tint = hk.inkMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

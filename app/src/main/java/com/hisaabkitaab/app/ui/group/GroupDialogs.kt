@@ -1037,6 +1037,7 @@ fun InviteDialog(
     onChanged: () -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val toast = LocalToastController.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -1117,6 +1118,7 @@ fun InviteDialog(
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(ClipData.newPlainText("Hisaab Kitaab Invite", inviteUrl))
                                     copied = true
+                                    toast.show("Invite link copied!", "Share it with your friends to join.", ToastKind.SUCCESS)
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = hk.crimsonDark, contentColor = Color.White),
                                 shape = RoundedCornerShape(10.dp),
@@ -1134,6 +1136,7 @@ fun InviteDialog(
                                             val res = api.resetInvite(groupId)
                                             inviteCode = res.invite.code
                                             statusMsg = "New invite code generated. Old links were revoked."
+                                            toast.show("Invite code reset", "Previous invite links have been revoked.", ToastKind.INFO)
                                             onChanged()
                                         } catch (e: Exception) {
                                             statusMsg = e.message
@@ -1223,6 +1226,7 @@ fun PaymentReceiptDialog(
     onDismiss: () -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val toast = LocalToastController.current
     val calendarSystem = LocalCalendarSystem.current
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
@@ -1404,6 +1408,7 @@ fun PaymentReceiptDialog(
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("Payment Receipt", shareText))
                                 copied = true
+                                toast.show("Receipt copied!", "Ready to paste in WhatsApp or Viber.", ToastKind.SUCCESS)
                             },
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, hk.border),

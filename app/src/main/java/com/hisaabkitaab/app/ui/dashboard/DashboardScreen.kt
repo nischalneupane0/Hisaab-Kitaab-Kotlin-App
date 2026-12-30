@@ -55,7 +55,9 @@ import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.ui.components.AnimatedThemeIcon
 import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
+import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.MemberAvatar
+import com.hisaabkitaab.app.ui.components.ToastKind
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.JetBrainsMonoFamily
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
@@ -85,6 +87,7 @@ fun DashboardScreen(
     onLogout: () -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val toast = LocalToastController.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
@@ -677,6 +680,7 @@ fun DashboardScreen(
             onDismiss = { createDialogOpen = false },
             onCreated = { groupId ->
                 createDialogOpen = false
+                toast.show("Group created!", "Invite friends or add your first expense.", ToastKind.SUCCESS)
                 loadGroups()
                 onOpenGroup(groupId, null)
             },

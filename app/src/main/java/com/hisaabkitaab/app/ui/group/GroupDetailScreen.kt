@@ -57,6 +57,10 @@ import com.hisaabkitaab.app.data.model.*
 import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.data.remote.GroupWebSocketClient
 import com.hisaabkitaab.app.data.remote.WsConnectionState
+import com.hisaabkitaab.app.ui.components.LocalToastController
+import com.hisaabkitaab.app.ui.components.ToastKind
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import com.hisaabkitaab.app.ui.components.*
 import com.hisaabkitaab.app.ui.dashboard.compressCoverUri
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
@@ -82,9 +86,9 @@ fun GroupDetailScreen(
 ) {
     val hk = LocalHisaabColors.current
     val calendarSystem = LocalCalendarSystem.current
+    val toast = LocalToastController.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
 
     val cachedBundle = remember(groupId) { cacheStore.getGroupBundle(groupId) }
     var loading by remember(groupId) { mutableStateOf(cachedBundle == null) }
@@ -115,8 +119,12 @@ fun GroupDetailScreen(
     }
     var settleOneGoFlag by remember { mutableStateOf(false) }
 
-    fun showMessage(msg: String) {
-        scope.launch { snackbarHostState.showSnackbar(msg) }
+    fun showMessage(
+        title: String,
+        body: String? = null,
+        kind: ToastKind = ToastKind.SUCCESS,
+    ) {
+        toast.show(title = title, body = body, kind = kind)
     }
 
     fun loadAll(isPullRefresh: Boolean = false) {
@@ -176,6 +184,14 @@ fun GroupDetailScreen(
             groupId = groupId,
             onStateChange = { wsState = it },
             onEvent = { ev ->
+                if (ev.type == "NOTIFICATION") {
+                    val obj = runCatching { ev.payload?.jsonObject }.getOrNull()
+                    val nTitle = obj?.get("title")?.jsonPrimitive?.content
+                    val nBody = obj?.get("body")?.jsonPrimitive?.content
+                    if (!nTitle.isNullOrBlank()) {
+                        showMessage(nTitle, nBody, ToastKind.INFO)
+                    }
+                }
                 if (ev.type != "CONNECTED" && ev.type != "PONG") {
                     scheduleDebouncedRefresh()
                 }
@@ -197,18 +213,17 @@ fun GroupDetailScreen(
                 val bytes = compressCoverUri(context, uri)
                 if (bytes != null) {
                     api.uploadGroupCover(groupId, bytes, "image/jpeg")
-                    showMessage("Cover photo updated!")
+                    showMessage("Cover photo updated!", "Everyone in the group can now see it.")
                     loadAll()
                 }
             } catch (e: Exception) {
-                showMessage(e.message ?: "Failed to upload cover photo")
+                showMessage("Could not upload cover", e.message ?: "Please try again.", ToastKind.ERROR)
             }
         }
     }
 
     Scaffold(
         containerColor = hk.canvas,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             Surface(
                 color = hk.cardAlt,
@@ -558,10 +573,10 @@ fun GroupDetailScreen(
                                                             confirmedAt = res.confirmedAt ?: s.createdAt,
                                                             confirmedByMemberId = res.confirmedByMemberId ?: myMemberId,
                                                         )
-                                                        showMessage("Payment confirmed! Receipt ready.")
+                                                        showMessage("Payment confirmed!", "Receipt generated and balances updated.")
                                                         loadAll()
                                                     } catch (e: Exception) {
-                                                        showMessage(e.message ?: "Could not confirm")
+                                                        showMessage("Could not confirm", e.message ?: "Please try again.", ToastKind.ERROR)
                                                     }
                                                 }
                                             },
@@ -576,10 +591,10 @@ fun GroupDetailScreen(
                                                 scope.launch {
                                                     try {
                                                         api.disputeSettlement(groupId, s.id)
-                                                        showMessage("Settlement disputed")
+                                                        showMessage("Settlement disputed", "The other member has been notified.", ToastKind.INFO)
                                                         loadAll()
                                                     } catch (e: Exception) {
-                                                        showMessage(e.message ?: "Failed")
+                                                        showMessage("Could not dispute", e.message ?: "Please try again.", ToastKind.ERROR)
                                                     }
                                                 }
                                             },
@@ -944,9 +959,9 @@ fun GroupDetailScreen(
                                                             scope.launch {
                                                                 try {
                                                                     api.nudgeMember(groupId, t.fromMemberId, t.amount)
-                                                                    showMessage("Reminder sent to ${fromM.displayName}")
+                                                                    showMessage("Reminder sent!", "${fromM.displayName} has been notified.")
                                                                 } catch (e: Exception) {
-                                                                    showMessage(e.message ?: "Cannot remind yet")
+                                                                    showMessage("Cannot remind yet", e.message ?: "Please wait before reminding again.", ToastKind.ERROR)
                                                                 }
                                                             }
                                                         },
@@ -1659,10 +1674,10 @@ fun GroupDetailScreen(
                                 try {
                                     api.deleteExpense(groupId, toDelete.id)
                                     expenseToDelete = null
-                                    showMessage("Expense deleted")
+                                    showMessage("Expense deleted", "\"${toDelete.title}\" removed and balances updated.", ToastKind.INFO)
                                     loadAll()
                                 } catch (e: Exception) {
-                                    showMessage(e.message ?: "Delete failed")
+                                    showMessage("Delete failed", e.message ?: "Please try again.", ToastKind.ERROR)
                                 }
                             }
                         },
@@ -1739,10 +1754,10 @@ fun GroupDetailScreen(
                                                 try {
                                                     api.deleteGroupCover(groupId)
                                                     settingsDialogOpen = false
-                                                    showMessage("Cover photo removed")
+                                                    showMessage("Cover photo removed", kind = ToastKind.INFO)
                                                     loadAll()
                                                 } catch (e: Exception) {
-                                                    showMessage(e.message ?: "Failed to remove cover")
+                                                    showMessage("Could not remove cover", e.message ?: "Please try again.", ToastKind.ERROR)
                                                 } finally {
                                                     removingCover = false
                                                 }
@@ -1800,10 +1815,10 @@ fun GroupDetailScreen(
                                     try {
                                         api.updateGroup(groupId, editName.trim(), editDesc.trim(), editAuto)
                                         settingsDialogOpen = false
-                                        showMessage("Group settings saved")
+                                        showMessage("Group settings saved", "Changes are live for everyone.")
                                         loadAll()
                                     } catch (e: Exception) {
-                                        showMessage(e.message ?: "Failed to update")
+                                        showMessage("Failed to update", e.message ?: "Please try again.", ToastKind.ERROR)
                                     } finally {
                                         saving = false
                                     }

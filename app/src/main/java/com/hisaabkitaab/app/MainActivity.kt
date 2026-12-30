@@ -15,7 +15,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -26,6 +30,10 @@ import com.hisaabkitaab.app.data.model.NotificationDto
 import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiException
 import com.hisaabkitaab.app.ui.auth.AuthScreen
+import com.hisaabkitaab.app.ui.components.LocalToastController
+import com.hisaabkitaab.app.ui.components.ToastKind
+import com.hisaabkitaab.app.ui.components.TopToastController
+import com.hisaabkitaab.app.ui.components.TopToastOverlay
 import com.hisaabkitaab.app.ui.dashboard.DashboardScreen
 import com.hisaabkitaab.app.ui.group.GroupDetailScreen
 import com.hisaabkitaab.app.ui.join.JoinGroupScreen
@@ -101,6 +109,7 @@ class MainActivity : ComponentActivity() {
 
             val navController = rememberNavController()
             val scope = rememberCoroutineScope()
+            val toastController = remember { TopToastController() }
 
             fun refreshNotifications() {
                 if (sessionStore.getAccessToken() == null) return
@@ -143,10 +152,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            CompositionLocalProvider(LocalCalendarSystem provides calendarSystem) {
+            CompositionLocalProvider(
+                LocalCalendarSystem provides calendarSystem,
+                LocalToastController provides toastController,
+            ) {
             HisaabKitaabTheme(darkTheme = isDark) {
                 val startDest = if (currentUser != null) "dashboard" else "auth"
 
+                Box(modifier = Modifier.fillMaxSize()) {
                 NavHost(
                     navController = navController,
                     startDestination = startDest,
@@ -189,11 +202,16 @@ class MainActivity : ComponentActivity() {
                                 sessionStore.setThemeMode(next)
                                 themeToggleTick++
                             },
-                            onSignedIn = { user, token, _ ->
+                            onSignedIn = { user, token, claimedCount ->
                                 sessionStore.saveAccessToken(token)
                                 sessionStore.saveCachedUser(user)
                                 currentUser = user
                                 refreshNotifications()
+                                toastController.show(
+                                    title = "Welcome, ${user.name.substringBefore(" ")}!",
+                                    body = if (claimedCount > 0) "Linked $claimedCount invited group(s) automatically." else null,
+                                    kind = ToastKind.SUCCESS,
+                                )
                                 navController.navigate("dashboard") {
                                     popUpTo("auth") { inclusive = true }
                                 }
@@ -239,6 +257,7 @@ class MainActivity : ComponentActivity() {
                                         runCatching { api.markAllNotificationsRead() }
                                         notifications = notifications.map { it.copy(isRead = true) }
                                         unreadCount = 0
+                                        toastController.show("All caught up", "Notifications marked as read.", ToastKind.INFO)
                                     }
                                 },
                                 onOpenGroup = { groupId, receiptId ->
@@ -255,6 +274,7 @@ class MainActivity : ComponentActivity() {
                                         currentUser = null
                                         notifications = emptyList()
                                         unreadCount = 0
+                                        toastController.show("Signed out", "You have been signed out on this device.", ToastKind.INFO)
                                         navController.navigate("auth") {
                                             popUpTo(0) { inclusive = true }
                                         }
@@ -298,6 +318,7 @@ class MainActivity : ComponentActivity() {
                             onBack = { navController.popBackStack() },
                             onNeedSignIn = { navController.navigate("auth") },
                             onJoined = { groupId ->
+                                toastController.show("Joined group!", "You're now part of the circle.", ToastKind.SUCCESS)
                                 navController.navigate("group/$groupId") {
                                     popUpTo("dashboard")
                                 }
@@ -315,6 +336,13 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     }
+                }
+
+                // Global top-sliding, 3-second auto-dismiss, left/right swipeable notification banner
+                TopToastOverlay(
+                    controller = toastController,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
                 }
             }
             }
