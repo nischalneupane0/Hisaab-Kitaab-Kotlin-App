@@ -12,7 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,7 +92,7 @@ val LocalToastController = staticCompositionLocalOf<TopToastController> {
  * Top-sliding floating notification banner:
  * - Slides smoothly in from the top of the screen
  * - Auto-dismisses after 3 seconds (pauses while dragging)
- * - Swipe left or right to dismiss immediately with smooth fling physics
+ * - Swipe left, right, or upward to the top of the screen to dismiss immediately
  */
 @Composable
 fun TopToastOverlay(
@@ -105,15 +105,20 @@ fun TopToastOverlay(
     var isDragging by remember { mutableStateOf(false) }
 
     val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val dismissThresholdPx = with(density) { 84.dp.toPx() }
-    val offscreenPx = with(density) { 420.dp.toPx() }
+    val dismissThresholdX = with(density) { 74.dp.toPx() }
+    val dismissThresholdUpY = with(density) { 36.dp.toPx() }
+    val offscreenX = with(density) { 420.dp.toPx() }
+    val offscreenUpY = with(density) { -180.dp.toPx() }
+    val maxDownPullY = with(density) { 12.dp.toPx() }
 
     LaunchedEffect(active?.id) {
         if (active != null) {
             rendered = active
             offsetX.snapTo(0f)
+            offsetY.snapTo(0f)
             isDragging = false
             visible = true
         } else {
@@ -178,7 +183,9 @@ fun TopToastOverlay(
                 ToastKind.ERROR -> Icons.Rounded.ErrorOutline
             }
 
-            val swipeAlpha = (1f - (abs(offsetX.value) / (offscreenPx * 0.75f))).coerceIn(0.15f, 1f)
+            val xProgress = abs(offsetX.value) / (offscreenX * 0.72f)
+            val yProgress = (-offsetY.value).coerceAtLeast(0f) / (abs(offscreenUpY) * 0.85f)
+            val swipeAlpha = (1f - maxOf(xProgress, yProgress)).coerceIn(0.15f, 1f)
 
             Surface(
                 color = hk.card,
@@ -187,45 +194,87 @@ fun TopToastOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 460.dp)
-                    .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                    .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
                     .graphicsLayer { alpha = swipeAlpha }
                     .border(1.2.dp, borderColor, RoundedCornerShape(18.dp))
                     .pointerInput(toast.id) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { isDragging = true },
+                        var lockedAxis = 0 // 0 = undecided, 1 = horizontal, 2 = vertical
+                        detectDragGestures(
+                            onDragStart = {
+                                isDragging = true
+                                lockedAxis = 0
+                            },
                             onDragCancel = {
                                 isDragging = false
+                                lockedAxis = 0
                                 scope.launch {
-                                    offsetX.animateTo(
-                                        0f,
-                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 420f),
-                                    )
-                                }
-                            },
-                            onDragEnd = {
-                                val currentX = offsetX.value
-                                if (abs(currentX) >= dismissThresholdPx) {
-                                    val target = if (currentX > 0f) offscreenPx else -offscreenPx
-                                    scope.launch {
-                                        offsetX.animateTo(target, tween(170, easing = FastOutSlowInEasing))
-                                        visible = false
-                                        isDragging = false
-                                        controller.dismiss(toast.id)
-                                    }
-                                } else {
-                                    isDragging = false
-                                    scope.launch {
+                                    launch {
                                         offsetX.animateTo(
+                                            0f,
+                                            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 420f),
+                                        )
+                                    }
+                                    launch {
+                                        offsetY.animateTo(
                                             0f,
                                             spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 420f),
                                         )
                                     }
                                 }
                             },
-                            onHorizontalDrag = { change, dragAmount ->
+                            onDragEnd = {
+                                val currentX = offsetX.value
+                                val currentY = offsetY.value
+                                lockedAxis = 0
+                                when {
+                                    currentY <= -dismissThresholdUpY -> {
+                                        scope.launch {
+                                            offsetY.animateTo(offscreenUpY, tween(160, easing = FastOutSlowInEasing))
+                                            visible = false
+                                            isDragging = false
+                                            controller.dismiss(toast.id)
+                                        }
+                                    }
+                                    abs(currentX) >= dismissThresholdX -> {
+                                        val target = if (currentX > 0f) offscreenX else -offscreenX
+                                        scope.launch {
+                                            offsetX.animateTo(target, tween(170, easing = FastOutSlowInEasing))
+                                            visible = false
+                                            isDragging = false
+                                            controller.dismiss(toast.id)
+                                        }
+                                    }
+                                    else -> {
+                                        isDragging = false
+                                        scope.launch {
+                                            launch {
+                                                offsetX.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 420f),
+                                                )
+                                            }
+                                            launch {
+                                                offsetY.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 420f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            onDrag = { change, dragAmount ->
                                 change.consume()
+                                if (lockedAxis == 0 && (abs(dragAmount.x) > 2f || abs(dragAmount.y) > 2f)) {
+                                    lockedAxis = if (abs(dragAmount.x) >= abs(dragAmount.y)) 1 else 2
+                                }
                                 scope.launch {
-                                    offsetX.snapTo(offsetX.value + dragAmount)
+                                    if (lockedAxis == 1) {
+                                        offsetX.snapTo(offsetX.value + dragAmount.x)
+                                    } else {
+                                        val nextY = (offsetY.value + dragAmount.y).coerceAtMost(maxDownPullY)
+                                        offsetY.snapTo(nextY)
+                                    }
                                 }
                             },
                         )

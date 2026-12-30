@@ -15,6 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,8 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -55,6 +58,7 @@ import com.hisaabkitaab.app.data.model.NotificationDto
 import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.push.HisaabPushManager
+import com.hisaabkitaab.app.ui.components.AnimatedCalendarSwitch
 import com.hisaabkitaab.app.ui.components.AnimatedThemeIcon
 import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
 import com.hisaabkitaab.app.ui.components.DashboardGroupCardSkeleton
@@ -291,10 +295,16 @@ fun DashboardScreen(
                         )
                     }
 
-                    // Clean AD / BS Date Calendar Toggle Row
+                    // Animated AD / BS Date Calendar Toggle Row (matches Light/Dark switch shape & size)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onSelectCalendar(
+                                    if (calendarSystem == CalendarSystem.BS) CalendarSystem.AD else CalendarSystem.BS
+                                )
+                            }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -311,45 +321,10 @@ fun DashboardScreen(
                             )
                             Text("Date Calendar", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = hk.inkPrimary)
                         }
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(hk.cardAlt)
-                                .border(1.dp, hk.border, RoundedCornerShape(10.dp))
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            listOf(CalendarSystem.AD to "AD", CalendarSystem.BS to "BS").forEach { (sys, lbl) ->
-                                val selected = calendarSystem == sys
-                                val pillBg by animateColorAsState(
-                                    targetValue = if (selected) {
-                                        if (sys == CalendarSystem.BS) hk.settled else hk.crimson
-                                    } else Color.Transparent,
-                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                    label = "calPillBg",
-                                )
-                                val pillText by animateColorAsState(
-                                    targetValue = if (selected) Color.White else hk.inkPrimary,
-                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                    label = "calPillText",
-                                )
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(pillBg)
-                                        .clickable { onSelectCalendar(sys) }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                ) {
-                                    Text(
-                                        text = lbl,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = pillText,
-                                    )
-                                }
-                            }
-                        }
+                        AnimatedCalendarSwitch(
+                            calendarSystem = calendarSystem,
+                            onSelect = onSelectCalendar,
+                        )
                     }
                 }
 
@@ -502,6 +477,7 @@ fun DashboardScreen(
             }
         },
     ) { padding ->
+        val swipeOpenThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
@@ -510,7 +486,38 @@ fun DashboardScreen(
             },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .pointerInput(drawerState) {
+                    var cumulativeRight = 0f
+                    var openedInGesture = false
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            cumulativeRight = 0f
+                            openedInGesture = false
+                        },
+                        onDragEnd = {
+                            cumulativeRight = 0f
+                            openedInGesture = false
+                        },
+                        onDragCancel = {
+                            cumulativeRight = 0f
+                            openedInGesture = false
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            if (!openedInGesture && drawerState.isClosed) {
+                                if (dragAmount > 0f) {
+                                    cumulativeRight += dragAmount
+                                    if (cumulativeRight >= swipeOpenThresholdPx) {
+                                        openedInGesture = true
+                                        scope.launch { drawerState.open() }
+                                    }
+                                } else {
+                                    cumulativeRight = (cumulativeRight + dragAmount).coerceAtLeast(0f)
+                                }
+                            }
+                        },
+                    )
+                },
         ) {
         val listState = rememberLazyListState()
         LazyColumn(

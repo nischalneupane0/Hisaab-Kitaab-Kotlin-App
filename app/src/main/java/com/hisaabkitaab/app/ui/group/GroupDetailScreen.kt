@@ -37,7 +37,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -988,102 +991,118 @@ fun GroupDetailScreen(
                         enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
                         exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140)),
                     ) {
-                        var collectorMenuOpen by remember { mutableStateOf(false) }
-                        val selectedCollector = oneGoPlan.collectorMemberId?.let { memberMap[it] }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(hk.brassSoft)
-                                .border(1.dp, hk.brass.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                "Single Receiver (One-Go Collector)",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 12.sp,
-                                color = hk.brassText,
-                            )
-                            Text(
-                                "Everyone who owes pays only this one person in full, with no split payments.",
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                                color = hk.inkSecondary,
-                            )
-                            Box {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(hk.card)
-                                        .border(1.dp, hk.brass.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
-                                        .clickable { collectorMenuOpen = true }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
+                            var collectorMenuOpen by remember { mutableStateOf(false) }
+                            var collectorAnchorWidthPx by remember { mutableIntStateOf(0) }
+                            val collectorDensity = LocalDensity.current
+                            val selectedCollector = oneGoPlan.collectorMemberId?.let { memberMap[it] }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(hk.brassSoft)
+                                    .border(1.dp, hk.brass.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "Single Receiver (One-Go Collector)",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 12.sp,
+                                    color = hk.brassText,
+                                )
+                                Text(
+                                    "Everyone who owes pays only this one person in full, with no split payments.",
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    color = hk.inkSecondary,
+                                )
+                                Box(modifier = Modifier.fillMaxWidth()) {
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onGloballyPositioned { collectorAnchorWidthPx = it.size.width }
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(hk.card)
+                                            .border(1.dp, hk.brass.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                                            .clickable { collectorMenuOpen = true }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        MemberAvatar(
-                                            name = selectedCollector?.displayName ?: "?",
-                                            avatarUrl = selectedCollector?.avatarUrl,
-                                            size = 26.dp,
-                                            ringColor = hk.brass,
-                                        )
-                                        Text(
-                                            text = buildString {
-                                                append(selectedCollector?.displayName ?: "Choose receiver")
-                                                if (selectedCollector?.id == myMemberId) append(" (You)")
-                                            },
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            color = hk.inkPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            MemberAvatar(
+                                                name = selectedCollector?.displayName ?: "?",
+                                                avatarUrl = selectedCollector?.avatarUrl,
+                                                size = 26.dp,
+                                                ringColor = hk.brass,
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(selectedCollector?.displayName ?: "Choose receiver")
+                                                    if (selectedCollector?.id == myMemberId) append(" (You)")
+                                                },
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp,
+                                                color = hk.inkPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Icon(
+                                            if (collectorMenuOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Choose collector",
+                                            tint = hk.inkSecondary,
+                                            modifier = Modifier.size(HisaabSizes.iconButton),
                                         )
                                     }
-                                    Icon(
-                                        Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "Choose collector",
-                                        tint = hk.inkSecondary,
-                                        modifier = Modifier.size(HisaabSizes.iconButton),
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = collectorMenuOpen,
-                                    onDismissRequest = { collectorMenuOpen = false },
-                                    containerColor = hk.card,
-                                ) {
-                                    activeMembers.forEach { m ->
-                                        DropdownMenuItem(
-                                            leadingIcon = {
-                                                MemberAvatar(
-                                                    name = m.displayName,
-                                                    avatarUrl = m.avatarUrl,
-                                                    size = 26.dp,
-                                                )
-                                            },
-                                            text = {
-                                                Text(
-                                                    text = if (m.id == myMemberId) "${m.displayName} (You)" else m.displayName,
-                                                    fontWeight = if (m.id == selectedCollector?.id) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                                    color = hk.inkPrimary,
-                                                    fontSize = 13.sp,
-                                                )
-                                            },
-                                            onClick = {
-                                                preferredCollectorId = m.id
-                                                collectorMenuOpen = false
-                                            },
-                                        )
+                                    val collectorMenuWidth = if (collectorAnchorWidthPx > 0) with(collectorDensity) { collectorAnchorWidthPx.toDp() } else 260.dp
+                                    DropdownMenu(
+                                        expanded = collectorMenuOpen,
+                                        onDismissRequest = { collectorMenuOpen = false },
+                                        containerColor = hk.card,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, hk.border),
+                                        shadowElevation = 8.dp,
+                                        offset = DpOffset(0.dp, 6.dp),
+                                        modifier = Modifier
+                                            .width(collectorMenuWidth)
+                                            .heightIn(max = 260.dp),
+                                    ) {
+                                        activeMembers.forEach { m ->
+                                            val isSelected = m.id == selectedCollector?.id
+                                            DropdownMenuItem(
+                                                modifier = Modifier.background(if (isSelected) hk.brassSoft.copy(alpha = 0.65f) else Color.Transparent),
+                                                leadingIcon = {
+                                                    MemberAvatar(
+                                                        name = m.displayName,
+                                                        avatarUrl = m.avatarUrl,
+                                                        size = 26.dp,
+                                                    )
+                                                },
+                                                text = {
+                                                    Text(
+                                                        text = if (m.id == myMemberId) "${m.displayName} (You)" else m.displayName,
+                                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                        color = if (isSelected) hk.brassText else hk.inkPrimary,
+                                                        fontSize = 13.sp,
+                                                    )
+                                                },
+                                                trailingIcon = if (isSelected) {
+                                                    { Icon(Icons.Rounded.Check, null, tint = hk.brassText, modifier = Modifier.size(HisaabSizes.iconButton)) }
+                                                } else null,
+                                                onClick = {
+                                                    preferredCollectorId = m.id
+                                                    collectorMenuOpen = false
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
 
                     // Quick Settle All in One Go CTA if I owe money

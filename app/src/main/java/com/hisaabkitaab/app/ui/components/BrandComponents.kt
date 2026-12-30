@@ -75,6 +75,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.hisaabkitaab.app.R
+import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 
@@ -548,6 +549,108 @@ fun AnimatedThemeSwitch(
                 size = 18.dp,
                 sunColor = Color(0xFFD97706),
                 moonColor = Color(0xFFF6D277),
+            )
+        }
+    }
+}
+
+/**
+ * Tactile animated AD <-> BS pill switch matching AnimatedThemeSwitch's exact 62dp x 34dp shape,
+ * bouncy spring thumb, and Light/Dark contrast styling.
+ */
+@Composable
+fun AnimatedCalendarSwitch(
+    calendarSystem: CalendarSystem,
+    onSelect: (CalendarSystem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val hk = LocalHisaabColors.current
+    val isBs = calendarSystem == CalendarSystem.BS
+    val trackWidth = 62.dp
+    val trackHeight = 34.dp
+    val thumbSize = 26.dp
+
+    val thumbOffset by animateDpAsState(
+        targetValue = if (isBs) trackWidth - thumbSize - 4.dp else 4.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = 340f,
+        ),
+        label = "calThumbOffset",
+    )
+    val trackColor by animateColorAsState(
+        targetValue = if (isBs) hk.settledSoft else hk.crimsonSoft,
+        animationSpec = tween(320, easing = FastOutSlowInEasing),
+        label = "calTrackColor",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isBs) hk.settled.copy(alpha = 0.55f) else hk.crimson.copy(alpha = 0.55f),
+        animationSpec = tween(320, easing = FastOutSlowInEasing),
+        label = "calBorderColor",
+    )
+    val thumbBg by animateColorAsState(
+        targetValue = if (isBs) hk.settled else hk.crimson,
+        animationSpec = tween(320, easing = FastOutSlowInEasing),
+        label = "calThumbBg",
+    )
+
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .size(width = trackWidth, height = trackHeight)
+            .clip(RoundedCornerShape(999.dp))
+            .background(trackColor)
+            .border(1.2.dp, borderColor, RoundedCornerShape(999.dp))
+            .semantics {
+                contentDescription = if (isBs) "Switch calendar to AD" else "Switch calendar to BS"
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Switch,
+                onClick = {
+                    onSelect(if (isBs) CalendarSystem.AD else CalendarSystem.BS)
+                },
+            ),
+    ) {
+        // Inactive side label stays subtly visible in the opposite end of the pill
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "AD",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (isBs) hk.settledText.copy(alpha = 0.65f) else Color.Transparent,
+            )
+            Text(
+                text = "BS",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (!isBs) hk.crimsonText.copy(alpha = 0.65f) else Color.Transparent,
+            )
+        }
+
+        // Sliding circular thumb displaying active AD or BS label
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = thumbOffset)
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(thumbBg),
+        ) {
+            Text(
+                text = if (isBs) "BS" else "AD",
+                fontSize = 10.sp,
+                lineHeight = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
             )
         }
     }

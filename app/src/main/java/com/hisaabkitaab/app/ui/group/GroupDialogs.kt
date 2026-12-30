@@ -32,11 +32,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -301,20 +304,23 @@ fun AddEditExpenseDialog(
                         }
                     }
 
-                    // Category Dropdown (full-width, no horizontal cutoff)
+                    // Category Dropdown (full-width matched menu with crisp rounded border)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Category", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkSecondary)
                         var categoryMenuOpen by remember { mutableStateOf(false) }
+                        var categoryAnchorWidthPx by remember { mutableIntStateOf(0) }
+                        val density = LocalDensity.current
                         val selectedCat = remember(category) { getExpenseCategoryUi(category) }
                         val selectedCatBg = if (hk.isDark) selectedCat.darkBg else selectedCat.lightBg
                         val selectedCatTint = if (hk.isDark) selectedCat.darkTint else selectedCat.lightTint
-                        Box {
+                        Box(modifier = Modifier.fillMaxWidth()) {
                             Surface(
                                 onClick = { categoryMenuOpen = true },
                                 color = hk.cardAlt,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onGloballyPositioned { categoryAnchorWidthPx = it.size.width }
                                     .border(1.dp, hk.border, RoundedCornerShape(12.dp)),
                             ) {
                                 Row(
@@ -351,24 +357,32 @@ fun AddEditExpenseDialog(
                                         )
                                     }
                                     Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        imageVector = if (categoryMenuOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                         contentDescription = "Choose category",
                                         tint = hk.inkSecondary,
                                         modifier = Modifier.size(HisaabSizes.iconButton),
                                     )
                                 }
                             }
+                            val catMenuWidth = if (categoryAnchorWidthPx > 0) with(density) { categoryAnchorWidthPx.toDp() } else 260.dp
                             DropdownMenu(
                                 expanded = categoryMenuOpen,
                                 onDismissRequest = { categoryMenuOpen = false },
                                 containerColor = hk.card,
-                                modifier = Modifier.widthIn(min = 240.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, hk.border),
+                                shadowElevation = 8.dp,
+                                offset = DpOffset(0.dp, 6.dp),
+                                modifier = Modifier
+                                    .width(catMenuWidth)
+                                    .heightIn(max = 280.dp),
                             ) {
                                 EXPENSE_CATEGORIES.forEach { cat ->
                                     val picked = category == cat.id
                                     val cBg = if (hk.isDark) cat.darkBg else cat.lightBg
                                     val cTint = if (hk.isDark) cat.darkTint else cat.lightTint
                                     DropdownMenuItem(
+                                        modifier = Modifier.background(if (picked) hk.crimsonSoft.copy(alpha = 0.55f) else Color.Transparent),
                                         leadingIcon = {
                                             Box(
                                                 contentAlignment = Alignment.Center,
@@ -413,20 +427,23 @@ fun AddEditExpenseDialog(
                         }
                     }
 
-                    // Paid By Dropdown (full-width with profile avatars, no horizontal cutoff)
+                    // Paid By Dropdown (full-width matched menu with profile avatars)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Paid By", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkSecondary)
                         var payerMenuOpen by remember { mutableStateOf(false) }
+                        var payerAnchorWidthPx by remember { mutableIntStateOf(0) }
+                        val density = LocalDensity.current
                         val selectedPayer = remember(activeMembers, singlePayerId) {
                             activeMembers.firstOrNull { it.id == singlePayerId } ?: activeMembers.firstOrNull()
                         }
-                        Box {
+                        Box(modifier = Modifier.fillMaxWidth()) {
                             Surface(
                                 onClick = { payerMenuOpen = true },
                                 color = hk.cardAlt,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onGloballyPositioned { payerAnchorWidthPx = it.size.width }
                                     .border(1.dp, hk.border, RoundedCornerShape(12.dp)),
                             ) {
                                 Row(
@@ -460,22 +477,30 @@ fun AddEditExpenseDialog(
                                         )
                                     }
                                     Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        imageVector = if (payerMenuOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                         contentDescription = "Choose payer",
                                         tint = hk.inkSecondary,
                                         modifier = Modifier.size(HisaabSizes.iconButton),
                                     )
                                 }
                             }
+                            val payerMenuWidth = if (payerAnchorWidthPx > 0) with(density) { payerAnchorWidthPx.toDp() } else 260.dp
                             DropdownMenu(
                                 expanded = payerMenuOpen,
                                 onDismissRequest = { payerMenuOpen = false },
                                 containerColor = hk.card,
-                                modifier = Modifier.widthIn(min = 240.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, hk.border),
+                                shadowElevation = 8.dp,
+                                offset = DpOffset(0.dp, 6.dp),
+                                modifier = Modifier
+                                    .width(payerMenuWidth)
+                                    .heightIn(max = 280.dp),
                             ) {
                                 activeMembers.forEach { m ->
                                     val picked = singlePayerId == m.id
                                     DropdownMenuItem(
+                                        modifier = Modifier.background(if (picked) hk.settledSoft.copy(alpha = 0.65f) else Color.Transparent),
                                         leadingIcon = {
                                             MemberAvatar(
                                                 name = m.displayName,
@@ -903,6 +928,25 @@ private fun BsDatePickerDialog(
                         )
                     }
 
+                    val density = LocalDensity.current
+                    val monthScrollState = rememberScrollState()
+                    val yearScrollState = rememberScrollState()
+
+                    LaunchedEffect(monthMenuOpen) {
+                        if (monthMenuOpen) {
+                            val itemPx = with(density) { 48.dp.roundToPx() }
+                            val idx = (viewMonth - 1).coerceAtLeast(0)
+                            monthScrollState.scrollTo(((idx - 1).coerceAtLeast(0)) * itemPx)
+                        }
+                    }
+                    LaunchedEffect(yearMenuOpen) {
+                        if (yearMenuOpen) {
+                            val itemPx = with(density) { 48.dp.roundToPx() }
+                            val idx = yearOptions.indexOf(viewYear).coerceAtLeast(0)
+                            yearScrollState.scrollTo(((idx - 1).coerceAtLeast(0)) * itemPx)
+                        }
+                    }
+
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -925,7 +969,7 @@ private fun BsDatePickerDialog(
                                         color = hk.inkPrimary,
                                     )
                                     Icon(
-                                        Icons.Rounded.KeyboardArrowDown,
+                                        if (monthMenuOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                         contentDescription = null,
                                         tint = hk.inkSecondary,
                                         modifier = Modifier.size(16.dp),
@@ -935,25 +979,37 @@ private fun BsDatePickerDialog(
                             DropdownMenu(
                                 expanded = monthMenuOpen,
                                 onDismissRequest = { monthMenuOpen = false },
+                                scrollState = monthScrollState,
                                 containerColor = hk.card,
-                                modifier = Modifier.heightIn(max = 280.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, hk.border),
+                                shadowElevation = 8.dp,
+                                offset = DpOffset(0.dp, 6.dp),
+                                modifier = Modifier
+                                    .widthIn(min = 148.dp)
+                                    .heightIn(max = 260.dp),
                             ) {
                                 monthNames.forEachIndexed { idx, name ->
                                     val mNum = idx + 1
                                     val monthInFuture = viewYear == todayBs.year && mNum > todayBs.month
+                                    val isCurrentMonth = mNum == viewMonth
                                     DropdownMenuItem(
                                         enabled = !monthInFuture,
+                                        modifier = Modifier.background(if (isCurrentMonth) hk.crimsonSoft.copy(alpha = 0.6f) else Color.Transparent),
                                         text = {
                                             Text(
                                                 text = name,
-                                                fontWeight = if (mNum == viewMonth) FontWeight.ExtraBold else FontWeight.Medium,
+                                                fontWeight = if (isCurrentMonth) FontWeight.ExtraBold else FontWeight.Medium,
                                                 color = when {
                                                     monthInFuture -> hk.inkMuted.copy(alpha = 0.35f)
-                                                    mNum == viewMonth -> hk.crimsonText
+                                                    isCurrentMonth -> hk.crimsonText
                                                     else -> hk.inkPrimary
                                                 },
                                             )
                                         },
+                                        trailingIcon = if (isCurrentMonth) {
+                                            { Icon(Icons.Rounded.Check, null, tint = hk.crimsonText, modifier = Modifier.size(16.dp)) }
+                                        } else null,
                                         onClick = {
                                             if (!monthInFuture) {
                                                 viewMonth = mNum
@@ -983,7 +1039,7 @@ private fun BsDatePickerDialog(
                                         color = hk.inkPrimary,
                                     )
                                     Icon(
-                                        Icons.Rounded.KeyboardArrowDown,
+                                        if (yearMenuOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                         contentDescription = null,
                                         tint = hk.inkSecondary,
                                         modifier = Modifier.size(16.dp),
@@ -993,18 +1049,30 @@ private fun BsDatePickerDialog(
                             DropdownMenu(
                                 expanded = yearMenuOpen,
                                 onDismissRequest = { yearMenuOpen = false },
+                                scrollState = yearScrollState,
                                 containerColor = hk.card,
-                                modifier = Modifier.heightIn(max = 280.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, hk.border),
+                                shadowElevation = 8.dp,
+                                offset = DpOffset(0.dp, 6.dp),
+                                modifier = Modifier
+                                    .widthIn(min = 128.dp)
+                                    .heightIn(max = 260.dp),
                             ) {
                                 yearOptions.forEach { yr ->
+                                    val isCurrentYear = yr == viewYear
                                     DropdownMenuItem(
+                                        modifier = Modifier.background(if (isCurrentYear) hk.crimsonSoft.copy(alpha = 0.6f) else Color.Transparent),
                                         text = {
                                             Text(
                                                 text = "$yr BS",
-                                                fontWeight = if (yr == viewYear) FontWeight.ExtraBold else FontWeight.Medium,
-                                                color = if (yr == viewYear) hk.crimsonText else hk.inkPrimary,
+                                                fontWeight = if (isCurrentYear) FontWeight.ExtraBold else FontWeight.Medium,
+                                                color = if (isCurrentYear) hk.crimsonText else hk.inkPrimary,
                                             )
                                         },
+                                        trailingIcon = if (isCurrentYear) {
+                                            { Icon(Icons.Rounded.Check, null, tint = hk.crimsonText, modifier = Modifier.size(16.dp)) }
+                                        } else null,
                                         onClick = {
                                             viewYear = yr
                                             if (yr == todayBs.year && viewMonth > todayBs.month) {
@@ -1265,15 +1333,18 @@ fun SettleUpDialog(
                                 (myRole == "ADMIN" && (m.status == "SHADOW" || toMember?.status == "SHADOW"))
                         }
                         var payerDropdownOpen by remember { mutableStateOf(false) }
+                        var settlePayerWidthPx by remember { mutableIntStateOf(0) }
+                        val settlePayerDensity = LocalDensity.current
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Payer", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkSecondary)
-                            Box {
+                            Box(modifier = Modifier.fillMaxWidth()) {
                                 Surface(
                                     onClick = { payerDropdownOpen = true },
                                     color = hk.cardAlt,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .onGloballyPositioned { settlePayerWidthPx = it.size.width }
                                         .border(1.dp, hk.border, RoundedCornerShape(12.dp)),
                                 ) {
                                     Row(
@@ -1306,22 +1377,30 @@ fun SettleUpDialog(
                                             )
                                         }
                                         Icon(
-                                            Icons.Rounded.KeyboardArrowDown,
+                                            if (payerDropdownOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                             contentDescription = "Choose payer",
                                             tint = hk.inkSecondary,
                                             modifier = Modifier.size(HisaabSizes.iconButton),
                                         )
                                     }
                                 }
+                                val settlePayerMenuWidth = if (settlePayerWidthPx > 0) with(settlePayerDensity) { settlePayerWidthPx.toDp() } else 260.dp
                                 DropdownMenu(
                                     expanded = payerDropdownOpen,
                                     onDismissRequest = { payerDropdownOpen = false },
                                     containerColor = hk.card,
-                                    modifier = Modifier.widthIn(min = 240.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, hk.border),
+                                    shadowElevation = 8.dp,
+                                    offset = DpOffset(0.dp, 6.dp),
+                                    modifier = Modifier
+                                        .width(settlePayerMenuWidth)
+                                        .heightIn(max = 260.dp),
                                 ) {
                                     eligiblePayers.forEach { m ->
                                         val picked = fromId == m.id
                                         DropdownMenuItem(
+                                            modifier = Modifier.background(if (picked) hk.crimsonSoft.copy(alpha = 0.55f) else Color.Transparent),
                                             leadingIcon = {
                                                 MemberAvatar(name = m.displayName, avatarUrl = m.avatarUrl, size = 26.dp)
                                             },
@@ -1354,15 +1433,18 @@ fun SettleUpDialog(
                                 (myRole == "ADMIN" && (m.status == "SHADOW" || fromMember?.status == "SHADOW")))
                         }
                         var receiverDropdownOpen by remember { mutableStateOf(false) }
+                        var settleReceiverWidthPx by remember { mutableIntStateOf(0) }
+                        val settleReceiverDensity = LocalDensity.current
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Receiver", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkSecondary)
-                            Box {
+                            Box(modifier = Modifier.fillMaxWidth()) {
                                 Surface(
                                     onClick = { receiverDropdownOpen = true },
                                     color = hk.cardAlt,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .onGloballyPositioned { settleReceiverWidthPx = it.size.width }
                                         .border(1.dp, hk.border, RoundedCornerShape(12.dp)),
                                 ) {
                                     Row(
@@ -1396,22 +1478,30 @@ fun SettleUpDialog(
                                             )
                                         }
                                         Icon(
-                                            Icons.Rounded.KeyboardArrowDown,
+                                            if (receiverDropdownOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                             contentDescription = "Choose receiver",
                                             tint = hk.inkSecondary,
                                             modifier = Modifier.size(HisaabSizes.iconButton),
                                         )
                                     }
                                 }
+                                val settleReceiverMenuWidth = if (settleReceiverWidthPx > 0) with(settleReceiverDensity) { settleReceiverWidthPx.toDp() } else 260.dp
                                 DropdownMenu(
                                     expanded = receiverDropdownOpen,
                                     onDismissRequest = { receiverDropdownOpen = false },
                                     containerColor = hk.card,
-                                    modifier = Modifier.widthIn(min = 240.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, hk.border),
+                                    shadowElevation = 8.dp,
+                                    offset = DpOffset(0.dp, 6.dp),
+                                    modifier = Modifier
+                                        .width(settleReceiverMenuWidth)
+                                        .heightIn(max = 260.dp),
                                 ) {
                                     eligibleReceivers.forEach { m ->
                                         val picked = toId == m.id
                                         DropdownMenuItem(
+                                            modifier = Modifier.background(if (picked) hk.settledSoft.copy(alpha = 0.65f) else Color.Transparent),
                                             leadingIcon = {
                                                 MemberAvatar(
                                                     name = m.displayName,
@@ -1596,6 +1686,7 @@ fun InviteDialog(
 
     var inviteCode by remember { mutableStateOf(initialInviteCode ?: "") }
     var resetting by remember { mutableStateOf(false) }
+    var confirmResetOpen by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
 
     var friendName by remember { mutableStateOf("") }
@@ -1682,22 +1773,7 @@ fun InviteDialog(
                             }
                             OutlinedButton(
                                 enabled = !resetting,
-                                onClick = {
-                                    resetting = true
-                                    scope.launch {
-                                        try {
-                                            val res = api.resetInvite(groupId)
-                                            inviteCode = res.invite.code
-                                            statusMsg = "New invite code generated. Old links were revoked."
-                                            toast.show("Invite code reset", "Previous invite links have been revoked.", ToastKind.INFO)
-                                            onChanged()
-                                        } catch (e: Exception) {
-                                            statusMsg = e.message
-                                        } finally {
-                                            resetting = false
-                                        }
-                                    }
-                                },
+                                onClick = { confirmResetOpen = true },
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, hk.border),
                                 colors = ButtonDefaults.outlinedButtonColors(
@@ -1765,6 +1841,63 @@ fun InviteDialog(
                 }
             }
         }
+    }
+
+    if (confirmResetOpen) {
+        AlertDialog(
+            onDismissRequest = { if (!resetting) confirmResetOpen = false },
+            containerColor = hk.card,
+            title = {
+                Text(
+                    text = "Reset invite code?",
+                    fontWeight = FontWeight.Bold,
+                    color = hk.inkPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to generate a new invite code? Current code $inviteCode and any previously shared invite link or QR code will stop working immediately.",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = hk.inkSecondary,
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !resetting,
+                    colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp),
+                    onClick = {
+                        resetting = true
+                        scope.launch {
+                            try {
+                                val res = api.resetInvite(groupId)
+                                inviteCode = res.invite.code
+                                copied = false
+                                statusMsg = "New invite code generated. Old links were revoked."
+                                toast.show("Invite code reset", "Previous invite links have been revoked.", ToastKind.INFO)
+                                onChanged()
+                            } catch (e: Exception) {
+                                statusMsg = e.message ?: "Failed to reset invite code"
+                            } finally {
+                                resetting = false
+                                confirmResetOpen = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (resetting) "Resetting..." else "Reset Code", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !resetting,
+                    onClick = { confirmResetOpen = false },
+                ) {
+                    Text("Cancel", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
+                }
+            },
+        )
     }
 }
 
