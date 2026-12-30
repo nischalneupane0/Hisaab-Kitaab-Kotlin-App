@@ -49,6 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.BorderStroke
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hisaabkitaab.app.BuildConfig
@@ -1148,13 +1151,8 @@ fun DashboardScreen(
     updateDialogInfo?.let { info ->
         val sizeText = remember(info.apkSizeBytes) { AppUpdateChecker.formatSizeMb(info.apkSizeBytes) }
         val readyFile = downloadedApkFile?.takeIf { it.exists() }
-        val cleanNotes = remember(info.releaseNotes) {
-            info.releaseNotes
-                .lineSequence()
-                .map { it.trim().removePrefix("### ").removePrefix("## ").removePrefix("# ") }
-                .filter { it.isNotBlank() && !it.startsWith("**SHA-256", ignoreCase = true) }
-                .joinToString("\n")
-                .ifBlank { "Bug fixes, smoother UI transitions, and performance improvements." }
+        val notePoints = remember(info.releaseNotes) {
+            AppUpdateChecker.parseReleaseNotes(info.releaseNotes)
         }
         val progressFraction = if (updateTotalBytes > 0L) {
             (updateDownloadedBytes.toFloat() / updateTotalBytes.toFloat()).coerceIn(0f, 1f)
@@ -1163,235 +1161,365 @@ fun DashboardScreen(
         val downloadedLabel = AppUpdateChecker.formatSizeMb(updateDownloadedBytes) ?: "0.0 MB"
         val totalLabel = AppUpdateChecker.formatSizeMb(updateTotalBytes.takeIf { it > 0L }) ?: sizeText
 
-        AlertDialog(
+        Dialog(
             onDismissRequest = {
                 if (!updateDownloading) cancelUpdateDialog()
             },
-            containerColor = hk.card,
-            icon = {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(if (updateDownloadError != null) hk.crimsonSoft else hk.settledSoft),
-                ) {
-                    Icon(
-                        imageVector = when {
-                            updateDownloadError != null -> Icons.Rounded.ErrorOutline
-                            readyFile != null -> Icons.Rounded.CheckCircle
-                            updateDownloading -> Icons.Rounded.Downloading
-                            else -> Icons.Rounded.SystemUpdate
-                        },
-                        contentDescription = null,
-                        tint = if (updateDownloadError != null) hk.crimsonText else hk.settledText,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            },
-            title = {
-                Text(
-                    text = when {
-                        readyFile != null -> "Ready to Install"
-                        updateDownloading -> "Downloading Update..."
-                        else -> "Update App?"
-                    },
-                    fontWeight = FontWeight.ExtraBold,
-                    color = hk.inkPrimary,
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                color = hk.card,
+                shape = RoundedCornerShape(24.dp),
+                tonalElevation = 8.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 390.dp)
+                    .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Clean Header Banner
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Surface(
-                            color = hk.settledSoft,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.border(
-                                1.dp,
-                                hk.settled.copy(alpha = 0.5f),
-                                RoundedCornerShape(999.dp),
-                            ),
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(CircleShape)
+                                .background(if (updateDownloadError != null) hk.crimsonSoft else hk.settledSoft),
                         ) {
-                            Text(
-                                text = "v${info.currentVersion} → v${info.latestVersion}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = hk.settledText,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            Icon(
+                                imageVector = when {
+                                    updateDownloadError != null -> Icons.Rounded.ErrorOutline
+                                    readyFile != null -> Icons.Rounded.CheckCircle
+                                    updateDownloading -> Icons.Rounded.Downloading
+                                    else -> Icons.Rounded.SystemUpdate
+                                },
+                                contentDescription = null,
+                                tint = if (updateDownloadError != null) hk.crimsonText else hk.settledText,
+                                modifier = Modifier.size(26.dp),
                             )
                         }
-                        if (sizeText != null) {
+
+                        Text(
+                            text = when {
+                                readyFile != null -> "Ready to Install"
+                                updateDownloading -> "Downloading Update..."
+                                else -> "Update Available"
+                            },
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = hk.inkPrimary,
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Surface(
-                                color = hk.cardAlt,
+                                color = hk.settledSoft,
                                 shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.border(1.dp, hk.border, RoundedCornerShape(999.dp)),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    hk.settled.copy(alpha = 0.5f),
+                                    RoundedCornerShape(999.dp),
+                                ),
                             ) {
                                 Text(
-                                    text = sizeText,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = hk.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    text = "v${info.currentVersion} → v${info.latestVersion}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = hk.settledText,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
                                 )
+                            }
+                            if (sizeText != null) {
+                                Surface(
+                                    color = hk.cardAlt,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.border(1.dp, hk.border, RoundedCornerShape(999.dp)),
+                                ) {
+                                    Text(
+                                        text = sizeText,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = hk.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
                             }
                         }
                     }
 
-                    when {
-                        updateDownloading -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (progressFraction != null) {
-                                    LinearProgressIndicator(
-                                        progress = { progressFraction },
-                                        color = hk.settled,
-                                        trackColor = hk.border.copy(alpha = 0.45f),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(7.dp)
-                                            .clip(RoundedCornerShape(999.dp)),
-                                    )
-                                } else {
-                                    LinearProgressIndicator(
-                                        color = hk.settled,
-                                        trackColor = hk.border.copy(alpha = 0.45f),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(7.dp)
-                                            .clip(RoundedCornerShape(999.dp)),
-                                    )
+                    // Body Content
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        when {
+                            updateDownloading -> {
+                                Surface(
+                                    color = hk.cardAlt,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(14.dp)),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        if (progressFraction != null) {
+                                            LinearProgressIndicator(
+                                                progress = { progressFraction },
+                                                color = hk.settled,
+                                                trackColor = hk.border.copy(alpha = 0.45f),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(8.dp)
+                                                    .clip(RoundedCornerShape(999.dp)),
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(
+                                                color = hk.settled,
+                                                trackColor = hk.border.copy(alpha = 0.45f),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(8.dp)
+                                                    .clip(RoundedCornerShape(999.dp)),
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = if (totalLabel != null) "$downloadedLabel / $totalLabel" else downloadedLabel,
+                                                fontSize = 12.sp,
+                                                color = hk.inkSecondary,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            if (progressPct != null) {
+                                                Text(
+                                                    text = "$progressPct%",
+                                                    fontSize = 12.sp,
+                                                    color = hk.settledText,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                            }
+
+                            readyFile != null -> {
+                                Surface(
+                                    color = hk.settledSoft.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, hk.settled.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
                                 ) {
                                     Text(
-                                        text = if (totalLabel != null) "$downloadedLabel / $totalLabel" else downloadedLabel,
-                                        fontSize = 12.sp,
-                                        color = hk.inkSecondary,
-                                        fontWeight = FontWeight.SemiBold,
+                                        text = "Hisaab Kitaab v${info.latestVersion} is downloaded and ready. Tap Install below to update without losing any data or sign-in.",
+                                        fontSize = 13.sp,
+                                        lineHeight = 19.sp,
+                                        color = hk.inkPrimary,
+                                        modifier = Modifier.padding(14.dp),
                                     )
-                                    if (progressPct != null) {
+                                }
+                            }
+
+                            else -> {
+                                if (updateDownloadError != null) {
+                                    Surface(
+                                        color = hk.crimsonSoft,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .border(1.dp, hk.crimson.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                                    ) {
                                         Text(
-                                            text = "$progressPct%",
+                                            text = updateDownloadError!!,
                                             fontSize = 12.sp,
-                                            color = hk.settledText,
-                                            fontWeight = FontWeight.ExtraBold,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = hk.crimsonText,
+                                            modifier = Modifier.padding(12.dp),
                                         )
+                                    }
+                                }
+
+                                Text(
+                                    text = "What's new",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = hk.inkPrimary,
+                                )
+
+                                Surface(
+                                    color = hk.cardAlt,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 220.dp)
+                                        .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(14.dp)),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        if (notePoints.isEmpty()) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                                verticalAlignment = Alignment.Top,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(top = 6.dp)
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(hk.settled),
+                                                )
+                                                Text(
+                                                    text = "Bug fixes, smoother UI transitions, and performance improvements.",
+                                                    fontSize = 12.5.sp,
+                                                    lineHeight = 18.sp,
+                                                    color = hk.inkSecondary,
+                                                )
+                                            }
+                                        } else {
+                                            notePoints.forEach { point ->
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                                    verticalAlignment = Alignment.Top,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(top = 6.dp)
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(hk.settled),
+                                                    )
+                                                    Text(
+                                                        text = buildAnnotatedString {
+                                                            if (!point.heading.isNullOrBlank()) {
+                                                                withStyle(
+                                                                    SpanStyle(
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = hk.inkPrimary,
+                                                                    )
+                                                                ) {
+                                                                    append(point.heading)
+                                                                    append(": ")
+                                                                }
+                                                            }
+                                                            append(point.detail)
+                                                        },
+                                                        fontSize = 12.5.sp,
+                                                        lineHeight = 18.sp,
+                                                        color = hk.inkSecondary,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        readyFile != null -> {
+                    // Clean Balanced Footer Bar
+                    HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(hk.cardAlt)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = { cancelUpdateDialog() },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, hk.border),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = hk.card,
+                                contentColor = hk.inkSecondary,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                        ) {
                             Text(
-                                text = "Hisaab Kitaab v${info.latestVersion} has been downloaded inside the app. Tap Install to update without losing your data or sign-in.",
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                color = hk.inkSecondary,
+                                text = "Cancel",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp,
                             )
                         }
 
-                        else -> {
-                            if (updateDownloadError != null) {
-                                Surface(
-                                    color = hk.crimsonSoft,
-                                    shape = RoundedCornerShape(10.dp),
+                        if (!updateDownloading) {
+                            if (readyFile != null) {
+                                Button(
+                                    onClick = { requestInstallApk(readyFile) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = hk.settled,
+                                        contentColor = Color.White,
+                                    ),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(1.dp, hk.crimson.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                                        .weight(1f)
+                                        .height(44.dp),
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.InstallMobile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Install", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                }
+                            } else {
+                                Button(
+                                    onClick = { startInAppUpdateDownload(info) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = hk.settled,
+                                        contentColor = Color.White,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = updateDownloadError!!,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = hk.crimsonText,
-                                        modifier = Modifier.padding(10.dp),
+                                        text = if (updateDownloadError != null) "Retry" else "Update",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp,
                                     )
                                 }
                             }
-                            Text(
-                                text = "What's new",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = hk.inkPrimary,
-                            )
-                            Surface(
-                                color = hk.cardAlt,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 185.dp)
-                                    .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
-                            ) {
-                                Text(
-                                    text = cleanNotes,
-                                    fontSize = 12.sp,
-                                    lineHeight = 18.sp,
-                                    color = hk.inkSecondary,
-                                    modifier = Modifier
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(12.dp),
-                                )
-                            }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                when {
-                    updateDownloading -> Unit
-                    readyFile != null -> {
-                        Button(
-                            onClick = { requestInstallApk(readyFile) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = hk.settled,
-                                contentColor = Color.White,
-                            ),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.InstallMobile,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Install", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    else -> {
-                        Button(
-                            onClick = { startInAppUpdateDownload(info) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = hk.settled,
-                                contentColor = Color.White,
-                            ),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (updateDownloadError != null) "Retry Update" else "Update",
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { cancelUpdateDialog() }) {
-                    Text(
-                        text = "Cancel",
-                        color = hk.inkSecondary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            },
-        )
+            }
+        }
     }
 
     if (signOutConfirmOpen) {

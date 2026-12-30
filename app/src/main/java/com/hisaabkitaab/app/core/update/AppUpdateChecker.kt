@@ -23,6 +23,12 @@ import java.io.FileOutputStream
 import java.io.IOException
 
 @Immutable
+data class ReleaseNotePoint(
+    val heading: String?,
+    val detail: String,
+)
+
+@Immutable
 data class AppUpdateInfo(
     val currentVersion: String,
     val latestVersion: String,
@@ -328,5 +334,57 @@ object AppUpdateChecker {
         if (bytes == null || bytes <= 0L) return null
         val mb = bytes.toDouble() / (1024.0 * 1024.0)
         return String.format(java.util.Locale.US, "%.1f MB", mb)
+    }
+
+    /**
+     * Converts raw GitHub Markdown release notes into clean, plain bullet points
+     * with all markdown syntax (`**`, `` ` ``, headings, links, APK/SHA metadata) removed.
+     */
+    fun parseReleaseNotes(raw: String): List<ReleaseNotePoint> {
+        val points = mutableListOf<ReleaseNotePoint>()
+        for (rawLine in raw.lineSequence()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            if (trimmed.startsWith("#")) continue
+            if (trimmed == "---" || trimmed == "***") continue
+
+            val cleaned = stripMarkdown(trimmed.replaceFirst(Regex("^[-*•+]\\s+"), ""))
+                .replaceFirst(Regex("^\\d+[.)]\\s+"), "")
+                .trim()
+            if (cleaned.isEmpty()) continue
+
+            val lower = cleaned.lowercase()
+            if (lower.startsWith("what's new") ||
+                lower.startsWith("whats new") ||
+                lower.startsWith("apk:") ||
+                lower.startsWith("sha-256:") ||
+                lower.startsWith("sha256:")
+            ) {
+                continue
+            }
+
+            val colonIdx = cleaned.indexOf(':')
+            if (colonIdx in 2..46 && colonIdx < cleaned.length - 1) {
+                val heading = cleaned.substring(0, colonIdx).trim()
+                val detail = cleaned.substring(colonIdx + 1).trim()
+                if (heading.isNotEmpty() && detail.isNotEmpty()) {
+                    points.add(ReleaseNotePoint(heading = heading, detail = detail))
+                    continue
+                }
+            }
+            points.add(ReleaseNotePoint(heading = null, detail = cleaned))
+        }
+        return points
+    }
+
+    private fun stripMarkdown(input: String): String {
+        return input
+            .replace(Regex("\\[([^\\]]+)]\\([^)]+\\)"), "$1") // [text](url) -> text
+            .replace("**", "")
+            .replace("__", "")
+            .replace("`", "")
+            .replace(Regex("(?<=\\s|^)\\*([^*]+)\\*(?=\\s|[.,!?;:]|$)"), "$1")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 }
