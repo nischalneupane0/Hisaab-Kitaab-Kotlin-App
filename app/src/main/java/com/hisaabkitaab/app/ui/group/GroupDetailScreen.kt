@@ -459,9 +459,17 @@ fun GroupDetailScreen(
         val myBalance = memberMap[myMemberId]?.netBalance ?: 0L
         val coverUrl = api.resolveAssetUrl(group.coverUrl)
 
-        val pendingForMe = remember(settlements, myMemberId) {
-            settlements.filter { it.status == "PENDING" && it.toMemberId == myMemberId }
+        val pendingSettlements = remember(settlements) {
+            settlements.filter { it.status == "PENDING" }
         }
+        val pendingForMe = remember(pendingSettlements, myMemberId) {
+            pendingSettlements.filter { it.toMemberId == myMemberId }
+        }
+        val myPendingOutgoingTotal = remember(pendingSettlements, myMemberId) {
+            pendingSettlements.filter { it.fromMemberId == myMemberId }.sumOf { it.amount }
+        }
+        val myDebtFullyPending = myBalance < 0L && myPendingOutgoingTotal >= -myBalance
+        val myRemainingDebt = if (myBalance < 0L) (-myBalance - myPendingOutgoingTotal).coerceAtLeast(0L) else 0L
         val allTransactionsSettled = remember(activeMembers, settlements) {
             activeMembers.all { it.netBalance == 0L } && settlements.none { it.status == "PENDING" }
         }
@@ -768,19 +776,54 @@ fun GroupDetailScreen(
                                     Text("Invite Friend", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary)
                                 }
                                 if (myBalance < 0L) {
-                                    Button(
-                                        onClick = {
-                                            if (requireOnline("settle up")) {
-                                                settleOneGoFlag = false
-                                                settleDialogState = Triple(myMemberId, topCreditorId, -myBalance)
+                                    if (myDebtFullyPending) {
+                                        Surface(
+                                            color = hk.brassSoft,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, hk.brass.copy(alpha = 0.65f)),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Schedule,
+                                                    contentDescription = "Pending",
+                                                    tint = hk.brassText,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    "Pending",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = hk.brassText,
+                                                )
                                             }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                    ) {
-                                        Text("Settle Up", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = {
+                                                if (requireOnline("settle up")) {
+                                                    settleOneGoFlag = false
+                                                    settleDialogState = Triple(
+                                                        myMemberId,
+                                                        topCreditorId,
+                                                        myRemainingDebt.takeIf { it > 0L } ?: -myBalance,
+                                                    )
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        ) {
+                                            Text("Settle Up", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 } else if (myBalance > 0L && topDebtor != null) {
                                     Button(
@@ -1177,7 +1220,38 @@ fun GroupDetailScreen(
                     }
 
                     // Quick Settle All in One Go CTA if I owe money
-                    if (myBalance < 0L && topCreditorId != null) {
+                    if (myBalance < 0L && myDebtFullyPending) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(hk.brassSoft)
+                                .border(1.dp, hk.brass.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Schedule,
+                                contentDescription = "Pending confirmation",
+                                tint = hk.brassText,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Payment pending confirmation",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = hk.brassText,
+                                )
+                                Text(
+                                    "Waiting for the receiver to accept your ${CurrencyFormatter.format(myPendingOutgoingTotal, currency)} payment.",
+                                    fontSize = 11.sp,
+                                    color = hk.inkSecondary,
+                                )
+                            }
+                        }
+                    } else if (myBalance < 0L && topCreditorId != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1190,7 +1264,7 @@ fun GroupDetailScreen(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    "Clear ${CurrencyFormatter.format(-myBalance, currency)} in 1 transfer",
+                                    "Clear ${CurrencyFormatter.format(myRemainingDebt.takeIf { it > 0L } ?: -myBalance, currency)} in 1 transfer",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
                                     color = hk.settledText,
@@ -1209,7 +1283,11 @@ fun GroupDetailScreen(
                                         oneGoPlan.collectorMemberId
                                     } else topCreditorId
                                     settleOneGoFlag = true
-                                    settleDialogState = Triple(myMemberId, target, -myBalance)
+                                    settleDialogState = Triple(
+                                        myMemberId,
+                                        target,
+                                        myRemainingDebt.takeIf { it > 0L } ?: -myBalance,
+                                    )
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
                                 shape = RoundedCornerShape(10.dp),
@@ -1248,6 +1326,14 @@ fun GroupDetailScreen(
                     val isSender = t.fromMemberId == myMemberId
                     val isReceiver = t.toMemberId == myMemberId
                     val isAdminShadow = myRole == "ADMIN" && (fromM?.status == "SHADOW" || toM?.status == "SHADOW")
+                    val pendingPairAmount = pendingSettlements
+                        .filter { it.fromMemberId == t.fromMemberId && it.toMemberId == t.toMemberId }
+                        .sumOf { it.amount }
+                    val pendingFromTotal = pendingSettlements
+                        .filter { it.fromMemberId == t.fromMemberId }
+                        .sumOf { it.amount }
+                    val fromDebtAbs = -(fromM?.netBalance ?: 0L).coerceAtMost(0L)
+                    val isTransferPending = pendingPairAmount > 0L || (fromDebtAbs > 0L && pendingFromTotal >= fromDebtAbs)
                     TransferRowCard(
                         transfer = t,
                         fromMember = fromM,
@@ -1255,6 +1341,7 @@ fun GroupDetailScreen(
                         currency = currency,
                         isReceiver = isReceiver,
                         canAct = isSender || isReceiver || isAdminShadow,
+                        isPending = isTransferPending,
                         oneGoMode = oneGoMode,
                         onRemind = {
                             if (!requireOnline("send a reminder")) return@TransferRowCard
@@ -1808,6 +1895,7 @@ private fun TransferRowCard(
     currency: String,
     isReceiver: Boolean,
     canAct: Boolean,
+    isPending: Boolean,
     oneGoMode: Boolean,
     onRemind: () -> Unit,
     onSettle: () -> Unit,
@@ -1863,38 +1951,63 @@ private fun TransferRowCard(
                 color = hk.inkPrimary,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (isReceiver && fromMember?.userId != null) {
-                    OutlinedButton(
-                        onClick = onRemind,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, hk.border),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = hk.cardAlt,
-                            contentColor = hk.inkPrimary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                if (isPending) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(hk.brassSoft)
+                            .border(1.dp, hk.brass.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
                     ) {
-                        Icon(Icons.Rounded.NotificationsActive, null, tint = hk.crimsonText, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Remind", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary)
-                    }
-                }
-                if (canAct) {
-                    Button(
-                        onClick = onSettle,
-                        colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
+                        Icon(
+                            Icons.Rounded.Schedule,
+                            contentDescription = "Pending",
+                            tint = hk.brassText,
+                            modifier = Modifier.size(14.dp),
+                        )
                         Text(
-                            when {
-                                isReceiver -> "Mark Received"
-                                oneGoMode -> "Settle in 1 Go"
-                                else -> "Settle"
-                            },
+                            "Pending",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
+                            color = hk.brassText,
                         )
+                    }
+                } else {
+                    if (isReceiver && fromMember?.userId != null) {
+                        OutlinedButton(
+                            onClick = onRemind,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, hk.border),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = hk.cardAlt,
+                                contentColor = hk.inkPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.NotificationsActive, null, tint = hk.crimsonText, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Remind", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary)
+                        }
+                    }
+                    if (canAct) {
+                        Button(
+                            onClick = onSettle,
+                            colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                when {
+                                    isReceiver -> "Mark Received"
+                                    oneGoMode -> "Settle in 1 Go"
+                                    else -> "Settle"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }

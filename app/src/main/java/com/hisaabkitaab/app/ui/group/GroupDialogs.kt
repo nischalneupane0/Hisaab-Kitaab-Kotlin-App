@@ -2514,7 +2514,7 @@ fun PaymentReceiptDialog(
                 .border(1.dp, hk.border, RoundedCornerShape(26.dp)),
         ) {
             Column {
-                // Emerald Verified Receipt Header
+                // Emerald Verified Receipt Header (compact so details + screenshot stay visible immediately)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -2524,7 +2524,7 @@ fun PaymentReceiptDialog(
                                 listOf(Color(0xFF0E7A55), Color(0xFF0B6E4C), Color(0xFF06422D))
                             )
                         )
-                        .padding(20.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2537,7 +2537,7 @@ fun PaymentReceiptDialog(
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(6.dp))
 
                     Surface(
                         color = Color.White.copy(alpha = 0.16f),
@@ -2553,13 +2553,13 @@ fun PaymentReceiptDialog(
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         formattedAmount,
                         color = Color.White,
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 32.sp,
+                        fontSize = 30.sp,
                     )
                 }
 
@@ -2568,8 +2568,8 @@ fun PaymentReceiptDialog(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Column(
                         modifier = Modifier
@@ -2621,7 +2621,7 @@ fun PaymentReceiptDialog(
                         }
                     }
 
-                    // Metadata rows
+                    // Metadata & Payment Proof Card
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2637,37 +2637,49 @@ fun PaymentReceiptDialog(
                         if (settlement.note.isNotBlank()) {
                             ReceiptRow("Note", "\"${settlement.note}\"")
                         }
-                    }
-
-                    if (!resolvedProofUrl.isNullOrBlank()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
-                                .background(hk.cardAlt)
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                        if (!resolvedProofUrl.isNullOrBlank()) {
+                            HorizontalDivider(
+                                color = hk.border.copy(alpha = 0.55f),
+                                modifier = Modifier.padding(vertical = 2.dp),
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("Payment Screenshot", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary)
-                                Text(
-                                    text = "Tap to zoom",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = hk.settledText,
-                                )
+                                Text("Payment Proof", fontSize = 12.sp, color = hk.inkMuted)
+                                Surface(
+                                    onClick = { proofZoomOpen = true },
+                                    color = hk.settledSoft,
+                                    shape = RoundedCornerShape(999.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Image,
+                                            contentDescription = null,
+                                            tint = hk.settledText,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "Tap to zoom",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = hk.settledText,
+                                        )
+                                    }
+                                }
                             }
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White)
+                                    .background(hk.cardAlt)
+                                    .border(1.dp, hk.border.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
                                     .clickable { proofZoomOpen = true }
                                     .padding(6.dp),
                             ) {
@@ -2677,7 +2689,7 @@ fun PaymentReceiptDialog(
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 140.dp, max = 210.dp),
+                                        .heightIn(min = 120.dp, max = 190.dp),
                                 )
                             }
                         }
