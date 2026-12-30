@@ -1,6 +1,5 @@
 package com.hisaabkitaab.app.ui.dashboard
 
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -60,6 +59,7 @@ import com.hisaabkitaab.app.R
 import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.CurrencyFormatter
+import com.hisaabkitaab.app.core.share.AppShare
 import com.hisaabkitaab.app.core.update.AppUpdateChecker
 import com.hisaabkitaab.app.core.update.AppUpdateInfo
 import com.hisaabkitaab.app.core.update.UpdateCheckResult
@@ -146,7 +146,6 @@ fun DashboardScreen(
     val context = LocalContext.current
     var checkingUpdate by remember { mutableStateOf(false) }
     var sharingApp by remember { mutableStateOf(false) }
-    var latestReleaseInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var updateDialogInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var didAutoCheckUpdate by remember { mutableStateOf(false) }
@@ -274,7 +273,6 @@ fun DashboardScreen(
                 when (val res = AppUpdateChecker.checkForUpdates(api.httpClient)) {
                     is UpdateCheckResult.Success -> {
                         val info = res.info
-                        latestReleaseInfo = info
                         if (info.isUpdateAvailable) {
                             availableUpdate = info
                             drawerState.close()
@@ -307,11 +305,10 @@ fun DashboardScreen(
     // Quietly check GitHub Releases once per session when online so a "New" badge appears if an update is out
     LaunchedEffect(isOnline) {
         if (isOnline && !didAutoCheckUpdate) {
-            didAutoCheckUpdate = true
             delay(1500L)
             val res = AppUpdateChecker.checkForUpdates(api.httpClient)
             if (res is UpdateCheckResult.Success) {
-                latestReleaseInfo = res.info
+                didAutoCheckUpdate = true
                 if (res.info.isUpdateAvailable) {
                     availableUpdate = res.info
                 }
@@ -320,26 +317,20 @@ fun DashboardScreen(
     }
 
     fun shareLatestApp() {
-        val shareUrl = "${BuildConfig.API_BASE_URL.trimEnd('/')}/app"
-        val shareText = buildString {
-            append("Hisaab Kitaab — Split group expenses cleanly with friends & settle up in one go.\n")
-            append("Track live balances, BS/AD dates, and verified eSewa & Khalti by IME receipts.\n")
-            append("Download the Android app: $shareUrl")
-        }
-
-        scope.launch { drawerState.close() }
-        runCatching {
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Hisaab Kitaab — Android App")
-                putExtra(Intent.EXTRA_TEXT, shareText)
+        if (sharingApp) return
+        sharingApp = true
+        scope.launch {
+            try {
+                val chooser = withContext(Dispatchers.IO) { AppShare.chooser(context) }
+                context.startActivity(chooser)
+                drawerState.close()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                toast.show("Unable to share right now", "Please try again.", ToastKind.ERROR)
+            } finally {
+                sharingApp = false
             }
-            val chooser = Intent.createChooser(sendIntent, "Share Hisaab Kitaab").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
-        }.onFailure {
-            toast.show("Unable to share right now", "Please try again.", ToastKind.ERROR)
         }
     }
 
@@ -374,7 +365,8 @@ fun DashboardScreen(
     }
 
     LaunchedEffect(isOnline) {
-        if (isOnline) loadGroups()
+        // loadGroups also clears pending indicators immediately when the connection drops.
+        loadGroups()
     }
 
     val primaryCurrency = remember(groups) { groups.firstOrNull()?.currencyCode ?: "NPR" }
@@ -438,9 +430,11 @@ fun DashboardScreen(
                     }
                 }
 
+                OfflineModeBanner(isOnline = isOnline)
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 12.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -586,7 +580,7 @@ fun DashboardScreen(
                         },
                         label = {
                             Text(
-                                text = if (sharingApp) "Preparing Share Link..." else "Share App",
+                                text = "Share App",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -603,11 +597,13 @@ fun DashboardScreen(
                     NavigationDrawerItem(
                         icon = {
                             if (checkingUpdate) {
-                                CircularProgressIndicator(
-                                    color = hk.settledText,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                Box(Modifier.size(HisaabSizes.iconNav), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(
+                                        color = hk.settledText,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             } else {
                                 Icon(
                                     Icons.Rounded.SystemUpdate,
@@ -619,18 +615,24 @@ fun DashboardScreen(
                         label = {
                             Column {
                                 Text(
-                                    text = if (checkingUpdate) "Checking for Updates..." else "Check for Updates",
+                                    text = "Check for Updates",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = if (availableUpdate != null) {
-                                        "v${availableUpdate!!.latestVersion} available"
-                                    } else {
-                                        "Current v${BuildConfig.VERSION_NAME}"
+                                    text = when {
+                                        checkingUpdate -> "Checking…"
+                                        availableUpdate != null -> "v${availableUpdate!!.latestVersion} available"
+                                        else -> "Current v${BuildConfig.VERSION_NAME}"
                                     },
                                     fontSize = 11.sp,
                                     color = if (availableUpdate != null) hk.settledText else hk.inkMuted,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         },
@@ -1001,7 +1003,7 @@ fun DashboardScreen(
                 }
             }
 
-            if (error != null) {
+            if (isOnline && error != null) {
                 item {
                     Surface(
                         color = hk.crimsonSoft,
@@ -1013,7 +1015,11 @@ fun DashboardScreen(
                 }
             }
 
-            if (loading && groups.isEmpty()) {
+            if (!isOnline && groups.isEmpty()) {
+                item {
+                    Text("No groups saved offline. Reconnect to load your groups.", color = hk.inkSecondary)
+                }
+            } else if (loading && groups.isEmpty()) {
                 item(key = "groups_skeleton", contentType = "skeleton") {
                     val shimmerBrush = rememberShimmerBrush()
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {

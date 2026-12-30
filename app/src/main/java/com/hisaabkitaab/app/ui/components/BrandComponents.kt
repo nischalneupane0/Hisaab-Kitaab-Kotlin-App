@@ -1,7 +1,6 @@
 package com.hisaabkitaab.app.ui.components
 
 import android.graphics.Bitmap
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -16,10 +15,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -96,37 +91,31 @@ fun OfflineModeBanner(
     isOnline: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    if (isOnline) return
     val hk = LocalHisaabColors.current
-    AnimatedVisibility(
-        visible = !isOnline,
-        enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-        exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(150)),
-        modifier = modifier,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .background(hk.brassSoft)
+            .border(0.5.dp, hk.brass.copy(alpha = 0.5f))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(hk.brassSoft)
-                .border(0.5.dp, hk.brass.copy(alpha = 0.5f))
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.WifiOff,
-                contentDescription = "Offline",
-                tint = hk.brassText,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = "Offline mode · Viewing saved data. Reconnect to add expenses or settle up.",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                lineHeight = 15.sp,
-                color = hk.brassText,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.WifiOff,
+            contentDescription = "Offline",
+            tint = hk.brassText,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = "Offline mode · Viewing saved data. Reconnect to add expenses or settle up.",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 15.sp,
+            color = hk.brassText,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

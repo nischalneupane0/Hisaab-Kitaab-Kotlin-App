@@ -337,9 +337,13 @@ fun AuthScreen(
                         }
 
                         Text(
-                            text = "Stays signed in on this device · Works across multiple devices",
+                            text = if (isOnlineState.value) {
+                                "Stays signed in on this device · Works across multiple devices"
+                            } else {
+                                "Offline mode · Reconnect to sign in"
+                            },
                             fontSize = 11.sp,
-                            color = hk.inkMuted,
+                            color = if (isOnlineState.value) hk.inkMuted else hk.crimsonText,
                             textAlign = TextAlign.Center,
                         )
                     }

@@ -253,7 +253,7 @@ fun GroupDetailScreen(
     }
 
     LaunchedEffect(groupId, focusNonce, isOnline) {
-        if (isOnline) loadAll()
+        loadAll()
     }
 
     // Automatically open the exact expense detail when redirected from an expense push/notification

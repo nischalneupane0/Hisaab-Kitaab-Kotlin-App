@@ -34,6 +34,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.hisaabkitaab.app.core.date.CalendarSystem
+import com.hisaabkitaab.app.core.network.NetworkMonitor
 import com.hisaabkitaab.app.core.security.SecurityValidators
 import com.hisaabkitaab.app.data.model.NotificationDto
 import com.hisaabkitaab.app.data.model.UserDto
@@ -57,6 +58,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val networkMonitor by lazy { NetworkMonitor(this) }
+
     private data class PendingPushNavigation(
         val groupId: String,
         val targetTab: String? = null,
@@ -111,7 +114,7 @@ class MainActivity : ComponentActivity() {
                 else -> systemDark
             }
 
-            val isOnline by app.networkMonitor.isOnline.collectAsState()
+            val isOnline by networkMonitor.isOnline.collectAsState()
             val cachedNotifs = remember { cacheStore.getNotifications() }
             var currentUser by remember {
                 mutableStateOf<UserDto?>(
@@ -520,7 +523,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        networkMonitor.start()
+    }
+
     override fun onStop() {
+        networkMonitor.stop()
         super.onStop()
         // Sync OS per-app night mode while backgrounded so next cold splash matches saved theme
         // without causing any mid-screen or bottom-bar flash during an in-app toggle.

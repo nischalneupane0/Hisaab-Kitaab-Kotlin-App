@@ -25,8 +25,11 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.hisaabkitaab.app.data.model.InvitePreviewResponse
 import com.hisaabkitaab.app.data.remote.ApiClient
+import com.hisaabkitaab.app.ui.components.OfflineModeBanner
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
+import com.hisaabkitaab.app.ui.theme.LocalIsOnline
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -39,6 +42,7 @@ fun JoinGroupScreen(
     onJoined: (groupId: String) -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val isOnline = LocalIsOnline.current
     val scope = rememberCoroutineScope()
 
     var preview by remember { mutableStateOf<InvitePreviewResponse?>(null) }
@@ -47,11 +51,17 @@ fun JoinGroupScreen(
     var joining by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(code) {
+    LaunchedEffect(code, isOnline) {
+        if (!isOnline) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         error = null
         try {
             preview = api.previewInvite(code)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = e.message ?: "Invalid invite code"
         } finally {
@@ -74,7 +84,10 @@ fun JoinGroupScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        if (loading) {
+        OfflineModeBanner(isOnline)
+        if (!isOnline && preview == null) {
+            Text("Reconnect to load this invitation.", color = hk.inkSecondary)
+        } else if (loading) {
             Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = hk.crimson)
             }
@@ -257,7 +270,7 @@ fun JoinGroupScreen(
                             }
 
                             Button(
-                                enabled = !joining,
+                                enabled = isOnline && !joining,
                                 colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth().height(50.dp),
