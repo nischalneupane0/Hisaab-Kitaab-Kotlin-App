@@ -2510,6 +2510,7 @@ fun PaymentReceiptDialog(
             shape = RoundedCornerShape(26.dp),
             modifier = Modifier
                 .fillMaxWidth(0.94f)
+                .heightIn(max = 680.dp)
                 .border(1.dp, hk.border, RoundedCornerShape(26.dp)),
         ) {
             Column {
@@ -2562,9 +2563,10 @@ fun PaymentReceiptDialog(
                     )
                 }
 
-                // Sender -> Receiver Profile Transfer Card
+                // Sender -> Receiver Profile Transfer Card + Metadata + Payment Screenshot
                 Column(
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
