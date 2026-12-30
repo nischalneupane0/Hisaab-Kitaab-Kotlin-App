@@ -3,6 +3,7 @@ package com.hisaabkitaab.app.ui.components
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -35,14 +36,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import coil.request.ImageRequest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -470,17 +475,29 @@ fun AnimatedThemeSwitch(
     val currentIsDark by rememberUpdatedState(isDark)
     val currentOnToggle by rememberUpdatedState(onToggle)
     val themeDrag = LocalThemeDragController.current
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val scope = rememberCoroutineScope()
+    val thumbAnim = remember { Animatable(if (isDark) 1f else 0f) }
+    var isDragging by remember { mutableStateOf(false) }
 
-    val settledFraction by animateFloatAsState(
-        targetValue = if (isDark) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 340f,
-        ),
-        label = "themeThumbFraction",
-    )
-    val fraction = (dragFraction ?: settledFraction).coerceIn(0f, 1f)
+    // Only animate when NOT actively dragging, and only for the remaining distance (zero replay after a full drag!)
+    LaunchedEffect(isDark, isDragging) {
+        if (!isDragging) {
+            val target = if (isDark) 1f else 0f
+            if (abs(target - thumbAnim.value) > 0.02f) {
+                thumbAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = 340f,
+                    ),
+                )
+            } else {
+                thumbAnim.snapTo(target)
+            }
+        }
+    }
+
+    val fraction = thumbAnim.value.coerceIn(0f, 1f)
     val thumbOffset = 4.dp + travelDp * fraction
 
     val lightTrack = if (onHero) Color(0xFFFDE68A).copy(alpha = 0.34f) else Color(0xFFFCE8C3)
@@ -508,27 +525,29 @@ fun AnimatedThemeSwitch(
                 var runningFraction = 0f
                 detectHorizontalDragGestures(
                     onDragStart = {
-                        runningFraction = if (currentIsDark) 1f else 0f
-                        dragFraction = runningFraction
+                        isDragging = true
+                        runningFraction = thumbAnim.value.coerceIn(0f, 1f)
                         themeDrag?.dragProgress = runningFraction
                     },
                     onDragCancel = {
-                        dragFraction = null
+                        themeDrag?.lastReleaseProgress = runningFraction
                         themeDrag?.dragProgress = null
+                        isDragging = false
                     },
                     onDragEnd = {
                         val targetDark = runningFraction >= 0.5f
+                        themeDrag?.lastReleaseProgress = runningFraction
                         if (targetDark != currentIsDark) {
                             currentOnToggle()
                         }
-                        dragFraction = null
                         themeDrag?.dragProgress = null
+                        isDragging = false
                     },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         if (travelPx > 0f) {
                             runningFraction = (runningFraction + dragAmount / travelPx).coerceIn(0f, 1f)
-                            dragFraction = runningFraction
+                            scope.launch { thumbAnim.snapTo(runningFraction) }
                             themeDrag?.dragProgress = runningFraction
                         }
                     },
@@ -601,17 +620,28 @@ fun AnimatedCalendarSwitch(
 
     val currentIsBs by rememberUpdatedState(isBs)
     val currentOnSelect by rememberUpdatedState(onSelect)
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val scope = rememberCoroutineScope()
+    val thumbAnim = remember { Animatable(if (isBs) 1f else 0f) }
+    var isDragging by remember { mutableStateOf(false) }
 
-    val settledFraction by animateFloatAsState(
-        targetValue = if (isBs) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 340f,
-        ),
-        label = "calThumbFraction",
-    )
-    val fraction = (dragFraction ?: settledFraction).coerceIn(0f, 1f)
+    LaunchedEffect(isBs, isDragging) {
+        if (!isDragging) {
+            val target = if (isBs) 1f else 0f
+            if (abs(target - thumbAnim.value) > 0.02f) {
+                thumbAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = 340f,
+                    ),
+                )
+            } else {
+                thumbAnim.snapTo(target)
+            }
+        }
+    }
+
+    val fraction = thumbAnim.value.coerceIn(0f, 1f)
     val thumbOffset = 4.dp + travelDp * fraction
 
     val trackColor = lerp(hk.crimsonSoft, hk.settledSoft, fraction)
@@ -633,24 +663,24 @@ fun AnimatedCalendarSwitch(
                 var runningFraction = 0f
                 detectHorizontalDragGestures(
                     onDragStart = {
-                        runningFraction = if (currentIsBs) 1f else 0f
-                        dragFraction = runningFraction
+                        isDragging = true
+                        runningFraction = thumbAnim.value.coerceIn(0f, 1f)
                     },
                     onDragCancel = {
-                        dragFraction = null
+                        isDragging = false
                     },
                     onDragEnd = {
                         val targetBs = runningFraction >= 0.5f
-                        dragFraction = null
                         if (targetBs != currentIsBs) {
                             currentOnSelect(if (targetBs) CalendarSystem.BS else CalendarSystem.AD)
                         }
+                        isDragging = false
                     },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         if (travelPx > 0f) {
                             runningFraction = (runningFraction + dragAmount / travelPx).coerceIn(0f, 1f)
-                            dragFraction = runningFraction
+                            scope.launch { thumbAnim.snapTo(runningFraction) }
                         }
                     },
                 )

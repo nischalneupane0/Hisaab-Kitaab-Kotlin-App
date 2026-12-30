@@ -157,6 +157,8 @@ val DarkHisaabColors = HisaabColors(
 class ThemeDragController {
     /** Live 0f (Light) .. 1f (Dark) scrub progress while dragging the theme switch, or null at rest. */
     var dragProgress by mutableStateOf<Float?>(null)
+    /** Exact progress at the moment the user lifted their finger, preventing any frame-gap snap/replay. */
+    var lastReleaseProgress: Float? = null
 }
 
 val LocalHisaabColors = compositionLocalOf { LightHisaabColors }
@@ -264,10 +266,15 @@ fun HisaabKitaabTheme(
 
     LaunchedEffect(darkTheme, liveDrag == null) {
         if (liveDrag == null) {
+            // Sync immediately to the exact finger-lift position so there is never a jump-back or replay
+            dragController.lastReleaseProgress?.let { released ->
+                progressAnim.snapTo(released.coerceIn(0f, 1f))
+                dragController.lastReleaseProgress = null
+            }
             val target = if (darkTheme) 1f else 0f
             val distance = abs(target - progressAnim.value)
-            if (distance > 0.001f) {
-                val duration = (420f * distance).toInt().coerceIn(90, 420)
+            if (distance > 0.02f) {
+                val duration = (360f * distance).toInt().coerceIn(70, 360)
                 progressAnim.animateTo(
                     targetValue = target,
                     animationSpec = tween(durationMillis = duration, easing = FastOutSlowInEasing),
