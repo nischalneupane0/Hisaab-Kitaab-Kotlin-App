@@ -6,12 +6,19 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +44,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.hisaabkitaab.app.R
 import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.core.math.CurrencyFormatter
@@ -276,15 +284,23 @@ fun DashboardScreen(
                         ) {
                             listOf(CalendarSystem.AD to "AD", CalendarSystem.BS to "BS").forEach { (sys, lbl) ->
                                 val selected = calendarSystem == sys
+                                val pillBg by animateColorAsState(
+                                    targetValue = if (selected) {
+                                        if (sys == CalendarSystem.BS) hk.settled else hk.crimson
+                                    } else Color.Transparent,
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                    label = "calPillBg",
+                                )
+                                val pillText by animateColorAsState(
+                                    targetValue = if (selected) Color.White else hk.inkPrimary,
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                    label = "calPillText",
+                                )
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(7.dp))
-                                        .background(
-                                            if (selected) {
-                                                if (sys == CalendarSystem.BS) hk.settled else hk.crimson
-                                            } else Color.Transparent
-                                        )
+                                        .background(pillBg)
                                         .clickable { onSelectCalendar(sys) }
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                 ) {
@@ -292,7 +308,7 @@ fun DashboardScreen(
                                         text = lbl,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color.White else hk.inkPrimary,
+                                        color = pillText,
                                     )
                                 }
                             }
@@ -446,16 +462,19 @@ fun DashboardScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+        val listState = rememberLazyListState()
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // High-Contrast Crimson Snapshot Hero Banner
-            item {
+            item(key = "hero_snapshot", contentType = "hero") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
                         .clip(RoundedCornerShape(24.dp))
                         .background(
                             Brush.linearGradient(
@@ -639,11 +658,12 @@ fun DashboardScreen(
                 }
             }
 
-            items(groups, key = { it.id }) { g ->
+            items(groups, key = { it.id }, contentType = { "group_card" }) { g ->
                 GroupCard(
                     group = g,
                     coverUrl = api.resolveAssetUrl(g.coverUrl),
                     onClick = { onOpenGroup(g.id, null) },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -823,6 +843,7 @@ private fun GroupCard(
     group: GroupSummaryDto,
     coverUrl: String?,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val hk = LocalHisaabColors.current
     val settled = group.myNetBalance == 0L
@@ -832,7 +853,7 @@ private fun GroupCard(
         color = hk.card,
         shape = RoundedCornerShape(20.dp),
         shadowElevation = 1.dp,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .border(1.dp, hk.border, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp))
@@ -840,6 +861,14 @@ private fun GroupCard(
     ) {
         Column {
             if (!coverUrl.isNullOrBlank()) {
+                val context = LocalContext.current
+                val coverRequest = remember(coverUrl) {
+                    ImageRequest.Builder(context)
+                        .data(coverUrl)
+                        .size(900, 340)
+                        .crossfade(160)
+                        .build()
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -847,7 +876,7 @@ private fun GroupCard(
                         .background(hk.cardAlt),
                 ) {
                     AsyncImage(
-                        model = coverUrl,
+                        model = coverRequest,
                         contentDescription = "${group.name} cover",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

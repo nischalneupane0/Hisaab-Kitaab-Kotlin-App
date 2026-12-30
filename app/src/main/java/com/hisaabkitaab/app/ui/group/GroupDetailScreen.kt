@@ -3,6 +3,17 @@ package com.hisaabkitaab.app.ui.group
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -34,6 +46,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.CurrencyFormatter
 import com.hisaabkitaab.app.core.math.DebtSimplifier
@@ -336,23 +349,34 @@ fun GroupDetailScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+        val listState = rememberLazyListState()
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // Group Header Card with Clean Cover Photo Banner below top bar
-            item {
+            item(key = "group_header", contentType = "header") {
                 Surface(
                     color = hk.card,
                     shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
                     shadowElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)),
                 ) {
                     Column {
                         if (!coverUrl.isNullOrBlank()) {
+                            val coverReq = remember(coverUrl) {
+                                ImageRequest.Builder(context)
+                                    .data(coverUrl)
+                                    .size(1080, 560)
+                                    .crossfade(160)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = coverUrl,
+                                model = coverReq,
                                 contentDescription = "${group.name} cover",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -577,13 +601,14 @@ fun GroupDetailScreen(
             }
 
             // Simplified Settlement Plan Card (Smart Split vs One-Go)
-            item {
+            item(key = "settlement_plan", contentType = "settlement_plan") {
                 Surface(
                     color = hk.card,
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .padding(horizontal = 14.dp)
                         .fillMaxWidth()
+                        .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
                         .border(1.dp, hk.border, RoundedCornerShape(22.dp)),
                 ) {
                     Column(
@@ -617,7 +642,27 @@ fun GroupDetailScreen(
                                 }
                             }
 
-                            // Full-width segmented toggle so labels NEVER collide or overflow
+                            // Full-width segmented toggle with smooth animated selection
+                            val smartBg by animateColorAsState(
+                                targetValue = if (!oneGoMode) hk.crimson else Color.Transparent,
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                label = "smartTabBg",
+                            )
+                            val smartFg by animateColorAsState(
+                                targetValue = if (!oneGoMode) Color.White else hk.inkPrimary,
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                label = "smartTabFg",
+                            )
+                            val oneGoBg by animateColorAsState(
+                                targetValue = if (oneGoMode) hk.settled else Color.Transparent,
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                label = "oneGoTabBg",
+                            )
+                            val oneGoFg by animateColorAsState(
+                                targetValue = if (oneGoMode) Color.White else hk.inkPrimary,
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                label = "oneGoTabFg",
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -632,7 +677,7 @@ fun GroupDetailScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(9.dp))
-                                        .background(if (!oneGoMode) hk.crimson else Color.Transparent)
+                                        .background(smartBg)
                                         .clickable { oneGoMode = false }
                                         .padding(vertical = 8.dp),
                                 ) {
@@ -640,7 +685,7 @@ fun GroupDetailScreen(
                                         "Smart Split",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (!oneGoMode) Color.White else hk.inkPrimary,
+                                        color = smartFg,
                                     )
                                 }
                                 Box(
@@ -648,7 +693,7 @@ fun GroupDetailScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(9.dp))
-                                        .background(if (oneGoMode) hk.settled else Color.Transparent)
+                                        .background(oneGoBg)
                                         .clickable { oneGoMode = true }
                                         .padding(vertical = 8.dp),
                                 ) {
@@ -656,14 +701,18 @@ fun GroupDetailScreen(
                                         "One-Go (1 Pay)",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (oneGoMode) Color.White else hk.inkPrimary,
+                                        color = oneGoFg,
                                     )
                                 }
                             }
                         }
 
-                        // One-Go Collector Selector (choose which 1 person everyone pays to, matching web)
-                        if (oneGoMode && displayedTransfers.isNotEmpty()) {
+                        // One-Go Collector Selector (smoothly expands & collapses)
+                        AnimatedVisibility(
+                            visible = oneGoMode && displayedTransfers.isNotEmpty(),
+                            enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(150)),
+                        ) {
                             var collectorMenuOpen by remember { mutableStateOf(false) }
                             val selectedCollector = oneGoPlan.collectorMemberId?.let { memberMap[it] }
                             Surface(
@@ -946,7 +995,7 @@ fun GroupDetailScreen(
             }
 
             // Tab Bar
-            item {
+            item(key = "group_tabs", contentType = "tabs") {
                 Row(
                     modifier = Modifier
                         .padding(horizontal = 14.dp)
@@ -964,12 +1013,22 @@ fun GroupDetailScreen(
                         GroupTab.ACTIVITY to "Activity",
                     ).forEach { (tab, label) ->
                         val active = selectedTab == tab
+                        val tabBg by animateColorAsState(
+                            targetValue = if (active) hk.crimson else Color.Transparent,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "groupTabBg",
+                        )
+                        val tabFg by animateColorAsState(
+                            targetValue = if (active) Color.White else hk.inkPrimary.copy(alpha = 0.8f),
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "groupTabFg",
+                        )
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) hk.crimson else Color.Transparent)
+                                .background(tabBg)
                                 .clickable { selectedTab = tab }
                                 .padding(vertical = 8.dp),
                         ) {
@@ -977,7 +1036,7 @@ fun GroupDetailScreen(
                                 text = label,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (active) Color.White else hk.inkPrimary.copy(alpha = 0.8f),
+                                color = tabFg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -990,7 +1049,7 @@ fun GroupDetailScreen(
             when (selectedTab) {
                 GroupTab.EXPENSES -> {
                     if (expenses.isEmpty()) {
-                        item {
+                        item(key = "empty_expenses", contentType = "empty") {
                             Text(
                                 "No expenses yet. Tap + Expense to log the first one!",
                                 color = hk.inkMuted,
@@ -999,18 +1058,23 @@ fun GroupDetailScreen(
                             )
                         }
                     } else {
-                        items(expenses, key = { it.id }) { exp ->
-                            val cat = getExpenseCategoryUi(exp.category)
+                        items(expenses, key = { it.id }, contentType = { "expense_card" }) { exp ->
+                            val cat = remember(exp.category) { getExpenseCategoryUi(exp.category) }
                             val canEdit = exp.createdByMemberId == myMemberId
                             val canDelete = exp.createdByMemberId == myMemberId || myRole == "ADMIN"
 
-                            val payerIds = exp.payers.map { it.memberId }.toSet()
-                            val splitTypeLabel = when (exp.splitType.uppercase()) {
-                                "EQUAL" -> "Equal split"
-                                "EXACT" -> "Exact amounts"
-                                "PERCENT" -> "By %"
-                                "SHARES" -> "By shares"
-                                else -> exp.splitType
+                            val payerIds = remember(exp.id, exp.payers) { exp.payers.map { it.memberId }.toSet() }
+                            val formattedDate = remember(exp.expenseDate, calendarSystem) {
+                                NepaliDateConverter.formatDate(exp.expenseDate, calendarSystem)
+                            }
+                            val splitTypeLabel = remember(exp.splitType) {
+                                when (exp.splitType.uppercase()) {
+                                    "EQUAL" -> "Equal split"
+                                    "EXACT" -> "Exact amounts"
+                                    "PERCENT" -> "By %"
+                                    "SHARES" -> "By shares"
+                                    else -> exp.splitType
+                                }
                             }
 
                             Surface(
@@ -1018,6 +1082,7 @@ fun GroupDetailScreen(
                                 color = hk.card,
                                 shape = RoundedCornerShape(18.dp),
                                 modifier = Modifier
+                                    .animateItem()
                                     .padding(horizontal = 14.dp)
                                     .fillMaxWidth()
                                     .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(18.dp)),
@@ -1061,7 +1126,7 @@ fun GroupDetailScreen(
                                                     )
                                                 }
                                                 Text(
-                                                    NepaliDateConverter.formatDate(exp.expenseDate, calendarSystem),
+                                                    formattedDate,
                                                     fontSize = 11.sp,
                                                     color = hk.inkMuted,
                                                     maxLines = 1,
@@ -1281,11 +1346,12 @@ fun GroupDetailScreen(
                 }
 
                 GroupTab.MEMBERS -> {
-                    items(activeMembers, key = { it.id }) { m ->
+                    items(activeMembers, key = { it.id }, contentType = { "member_card" }) { m ->
                         Surface(
                             color = hk.card,
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
+                                .animateItem()
                                 .padding(horizontal = 14.dp)
                                 .fillMaxWidth()
                                 .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp)),
@@ -1330,17 +1396,21 @@ fun GroupDetailScreen(
 
                 GroupTab.SETTLEMENTS -> {
                     if (settlements.isEmpty()) {
-                        item {
+                        item(key = "empty_settlements", contentType = "empty") {
                             Text("No settlements recorded yet.", color = hk.inkMuted, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
                         }
                     } else {
-                        items(settlements, key = { it.id }) { s ->
+                        items(settlements, key = { it.id }, contentType = { "settlement_card" }) { s ->
                             val fromM = memberMap[s.fromMemberId]
                             val toM = memberMap[s.toMemberId]
+                            val settledTime = remember(s.createdAt, calendarSystem) {
+                                NepaliDateConverter.formatDateTime(s.createdAt, calendarSystem)
+                            }
                             Surface(
                                 color = hk.card,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
+                                    .animateItem()
                                     .padding(horizontal = 14.dp)
                                     .fillMaxWidth()
                                     .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp)),
@@ -1398,7 +1468,7 @@ fun GroupDetailScreen(
                                         )
                                     }
                                     Text(
-                                        NepaliDateConverter.formatDateTime(s.createdAt, calendarSystem),
+                                        settledTime,
                                         fontSize = 11.sp,
                                         color = hk.inkMuted,
                                     )
@@ -1457,15 +1527,19 @@ fun GroupDetailScreen(
                 }
 
                 GroupTab.ACTIVITY -> {
-                    items(data.activityLogs, key = { it.id }) { log ->
+                    items(data.activityLogs, key = { it.id }, contentType = { "activity_card" }) { log ->
                         val actor = log.actorMemberId?.let { memberMap[it] }
                         val prefix = actor?.displayName?.takeIf { log.summary.startsWith(it) }
                         val rest = if (prefix != null) log.summary.removePrefix(prefix) else log.summary
+                        val activityTime = remember(log.createdAt, calendarSystem) {
+                            NepaliDateConverter.formatDateTime(log.createdAt, calendarSystem)
+                        }
 
                         Surface(
                             color = hk.card,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
+                                .animateItem()
                                 .padding(horizontal = 14.dp)
                                 .fillMaxWidth()
                                 .border(1.dp, hk.border.copy(alpha = 0.5f), RoundedCornerShape(14.dp)),
@@ -1490,7 +1564,7 @@ fun GroupDetailScreen(
                                         color = hk.inkSecondary,
                                     )
                                     Text(
-                                        NepaliDateConverter.formatDateTime(log.createdAt, calendarSystem),
+                                        activityTime,
                                         fontSize = 11.sp,
                                         color = hk.inkMuted,
                                     )

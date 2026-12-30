@@ -9,6 +9,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.*
 import androidx.navigation.NavType
@@ -142,7 +147,38 @@ class MainActivity : ComponentActivity() {
             HisaabKitaabTheme(darkTheme = isDark) {
                 val startDest = if (currentUser != null) "dashboard" else "auth"
 
-                NavHost(navController = navController, startDestination = startDest) {
+                NavHost(
+                    navController = navController,
+                    startDestination = startDest,
+                    enterTransition = {
+                        slideIntoContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(280, easing = FastOutSlowInEasing),
+                            initialOffset = { it / 5 },
+                        ) + fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing))
+                    },
+                    exitTransition = {
+                        slideOutOfContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(280, easing = FastOutSlowInEasing),
+                            targetOffset = { it / 8 },
+                        ) + fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing))
+                    },
+                    popEnterTransition = {
+                        slideIntoContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.End,
+                            animationSpec = tween(280, easing = FastOutSlowInEasing),
+                            initialOffset = { it / 5 },
+                        ) + fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing))
+                    },
+                    popExitTransition = {
+                        slideOutOfContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.End,
+                            animationSpec = tween(280, easing = FastOutSlowInEasing),
+                            targetOffset = { it / 6 },
+                        ) + fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing))
+                    },
+                ) {
                     composable("auth") {
                         AuthScreen(
                             api = api,

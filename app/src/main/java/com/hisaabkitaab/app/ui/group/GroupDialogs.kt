@@ -4,6 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -160,6 +166,7 @@ fun AddEditExpenseDialog(
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
+                        .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -413,12 +420,22 @@ fun AddEditExpenseDialog(
                         ) {
                             SplitType.entries.forEach { mode ->
                                 val picked = splitType == mode
+                                val segBg by animateColorAsState(
+                                    targetValue = if (picked) hk.crimson else Color.Transparent,
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    label = "splitSegBg",
+                                )
+                                val segFg by animateColorAsState(
+                                    targetValue = if (picked) Color.White else hk.inkPrimary,
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    label = "splitSegFg",
+                                )
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(9.dp))
-                                        .background(if (picked) hk.crimson else Color.Transparent)
+                                        .background(segBg)
                                         .clickable { splitType = mode }
                                         .padding(vertical = 8.dp),
                                 ) {
@@ -431,7 +448,7 @@ fun AddEditExpenseDialog(
                                         },
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (picked) Color.White else hk.inkPrimary,
+                                        color = segFg,
                                     )
                                 }
                             }

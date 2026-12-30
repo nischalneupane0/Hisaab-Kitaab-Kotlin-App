@@ -22,8 +22,12 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import coil.request.ImageRequest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +62,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 
+@Immutable
 data class ExpenseCategoryUi(
     val id: String,
     val label: String,
@@ -117,6 +122,7 @@ fun ExpenseCategoryTile(category: String?) {
     }
 }
 
+@Immutable
 data class PaymentMethodUi(
     val id: String,
     val label: String,
@@ -305,8 +311,18 @@ fun MemberAvatar(
     val hk = LocalHisaabColors.current
     val ring = ringColor ?: hk.brass.copy(alpha = 0.55f)
     if (!avatarUrl.isNullOrBlank()) {
+        val context = LocalContext.current
+        val px = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(48) }
+        val request = remember(avatarUrl, px) {
+            ImageRequest.Builder(context)
+                .data(avatarUrl)
+                .size(px, px)
+                .crossfade(100)
+                .memoryCacheKey("${avatarUrl}_$px")
+                .build()
+        }
         AsyncImage(
-            model = avatarUrl,
+            model = request,
             contentDescription = name,
             contentScale = ContentScale.Crop,
             modifier = Modifier
