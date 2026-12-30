@@ -218,6 +218,23 @@ class ApiClient(
         )
     }
 
+    suspend fun leaveGroup(groupId: String) {
+        execute(
+            "POST",
+            "/groups/$groupId/leave",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+            "{}".toRequestBody(jsonMediaType),
+        )
+    }
+
+    suspend fun deleteGroup(groupId: String) {
+        execute(
+            "DELETE",
+            "/groups/$groupId",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+        )
+    }
+
     @Serializable
     private data class AddMemberReq(val displayName: String, val email: String? = null)
 

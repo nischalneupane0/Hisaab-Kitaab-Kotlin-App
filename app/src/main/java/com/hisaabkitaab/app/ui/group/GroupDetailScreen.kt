@@ -22,10 +22,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -165,6 +168,10 @@ fun GroupDetailScreen(
     var expenseToDelete by remember { mutableStateOf<ExpenseDto?>(null) }
     var inviteDialogOpen by remember { mutableStateOf(false) }
     var settingsDialogOpen by remember { mutableStateOf(false) }
+    var leaveGroupConfirmOpen by remember { mutableStateOf(false) }
+    var leavingGroup by remember { mutableStateOf(false) }
+    var deleteGroupConfirmOpen by remember { mutableStateOf(false) }
+    var deletingGroup by remember { mutableStateOf(false) }
     var receiptSettlement by remember { mutableStateOf<SettlementDto?>(null) }
     var initialReceiptHandled by remember(groupId, initialReceiptId, focusNonce) { mutableStateOf(false) }
     var initialExpenseHandled by remember(groupId, initialExpenseId, focusNonce) { mutableStateOf(false) }
@@ -284,6 +291,12 @@ fun GroupDetailScreen(
                         if (!nTitle.isNullOrBlank()) {
                             showMessage(nTitle, nBody, ToastKind.INFO)
                         }
+                    }
+                    if (ev.type == "GROUP_DELETED") {
+                        cacheStore.removeGroup(groupId)
+                        showMessage("Group deleted", "This group was deleted by the admin.", ToastKind.INFO)
+                        onBack()
+                        return@GroupWebSocketClient
                     }
                     if (ev.type != "CONNECTED" && ev.type != "PONG") {
                         scheduleDebouncedRefresh()
@@ -459,6 +472,9 @@ fun GroupDetailScreen(
 
         val pendingForMe = remember(settlements, myMemberId) {
             settlements.filter { it.status == "PENDING" && it.toMemberId == myMemberId }
+        }
+        val allTransactionsSettled = remember(activeMembers, settlements) {
+            activeMembers.all { it.netBalance == 0L } && settlements.none { it.status == "PENDING" }
         }
 
         val oneGoPlan = remember(data.members, preferredCollectorId) {
@@ -1472,7 +1488,10 @@ fun GroupDetailScreen(
                 containerColor = hk.card,
                 title = { Text("Group Settings", fontWeight = FontWeight.Bold, color = hk.inkPrimary) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         // Cover Photo controls inside Settings popup
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Cover Photo", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkSecondary)
@@ -1571,6 +1590,111 @@ fun GroupDetailScreen(
                                 Text("Auto-confirm settlements", fontSize = 13.sp, color = hk.inkPrimary)
                             }
                         }
+
+                        HorizontalDivider(color = hk.border.copy(alpha = 0.5f))
+
+                        // Leave Group (any member) & Delete Group (Admin only) — enabled only when all transactions are settled
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(hk.crimsonSoft.copy(alpha = 0.7f))
+                                .border(1.dp, hk.crimson.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Group Membership",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = hk.crimsonText,
+                                )
+                                Text(
+                                    text = if (allTransactionsSettled) "All settled" else "Unsettled",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (allTransactionsSettled) hk.settledText else hk.brassText,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (allTransactionsSettled) hk.settledSoft else hk.brassSoft)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                            if (!allTransactionsSettled) {
+                                Text(
+                                    text = "Settle all balances and confirm any pending payments before leaving or deleting this group.",
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    color = hk.inkSecondary,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    enabled = allTransactionsSettled && !saving && !removingCover && !leavingGroup && !deletingGroup,
+                                    onClick = {
+                                        if (requireOnline("leave this group")) {
+                                            leaveGroupConfirmOpen = true
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (allTransactionsSettled) hk.crimson.copy(alpha = 0.65f) else hk.border.copy(alpha = 0.5f),
+                                    ),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = hk.card,
+                                        contentColor = hk.crimsonText,
+                                        disabledContainerColor = hk.cardAlt,
+                                        disabledContentColor = hk.inkMuted,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.Logout,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Leave", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                if (myRole == "ADMIN") {
+                                    Button(
+                                        enabled = allTransactionsSettled && !saving && !removingCover && !leavingGroup && !deletingGroup,
+                                        onClick = {
+                                            if (requireOnline("delete this group")) {
+                                                deleteGroupConfirmOpen = true
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = hk.crimson,
+                                            contentColor = Color.White,
+                                            disabledContainerColor = hk.border.copy(alpha = 0.45f),
+                                            disabledContentColor = hk.inkMuted,
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Delete,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
                 confirmButton = {
@@ -1605,6 +1729,96 @@ fun GroupDetailScreen(
                         TextButton(enabled = !saving && !removingCover, onClick = { settingsDialogOpen = false }) {
                             Text("Cancel", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
                         }
+                    }
+                },
+            )
+        }
+
+        if (leaveGroupConfirmOpen) {
+            AlertDialog(
+                onDismissRequest = { if (!leavingGroup) leaveGroupConfirmOpen = false },
+                containerColor = hk.card,
+                title = { Text("Leave group?", fontWeight = FontWeight.Bold, color = hk.inkPrimary) },
+                text = {
+                    Text(
+                        "Are you sure you want to leave \"${group.name}\"? All balances are settled. You will need a new invite link to rejoin later.",
+                        color = hk.inkSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !leavingGroup,
+                        colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        onClick = {
+                            leavingGroup = true
+                            scope.launch {
+                                try {
+                                    api.leaveGroup(groupId)
+                                    cacheStore.removeGroup(groupId)
+                                    leaveGroupConfirmOpen = false
+                                    settingsDialogOpen = false
+                                    showMessage("Left group", "You left \"${group.name}\".", ToastKind.INFO)
+                                    onBack()
+                                } catch (e: Exception) {
+                                    showMessage("Cannot leave group", e.message ?: "Please try again.", ToastKind.ERROR)
+                                } finally {
+                                    leavingGroup = false
+                                }
+                            }
+                        },
+                    ) { Text(if (leavingGroup) "Leaving..." else "Leave Group", fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    TextButton(enabled = !leavingGroup, onClick = { leaveGroupConfirmOpen = false }) {
+                        Text("Cancel", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
+        }
+
+        if (deleteGroupConfirmOpen) {
+            AlertDialog(
+                onDismissRequest = { if (!deletingGroup) deleteGroupConfirmOpen = false },
+                containerColor = hk.card,
+                title = { Text("Delete group?", fontWeight = FontWeight.Bold, color = hk.inkPrimary) },
+                text = {
+                    Text(
+                        "Permanently delete \"${group.name}\" for all members? All balances are settled, active invite links will be revoked, and this cannot be undone.",
+                        color = hk.inkSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !deletingGroup,
+                        colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        onClick = {
+                            deletingGroup = true
+                            scope.launch {
+                                try {
+                                    api.deleteGroup(groupId)
+                                    cacheStore.removeGroup(groupId)
+                                    deleteGroupConfirmOpen = false
+                                    settingsDialogOpen = false
+                                    showMessage("Group deleted", "\"${group.name}\" has been permanently deleted.", ToastKind.INFO)
+                                    onBack()
+                                } catch (e: Exception) {
+                                    showMessage("Cannot delete group", e.message ?: "Please try again.", ToastKind.ERROR)
+                                } finally {
+                                    deletingGroup = false
+                                }
+                            }
+                        },
+                    ) { Text(if (deletingGroup) "Deleting..." else "Delete Group", fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    TextButton(enabled = !deletingGroup, onClick = { deleteGroupConfirmOpen = false }) {
+                        Text("Cancel", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
                     }
                 },
             )

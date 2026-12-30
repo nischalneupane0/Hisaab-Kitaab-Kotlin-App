@@ -143,6 +143,17 @@ class LocalCacheStore(context: Context) {
         }
     }
 
+    fun removeGroup(groupId: String) {
+        memoryBundles.remove(groupId)
+        val current = getGroups()
+        if (current != null) {
+            saveGroups(current.filterNot { it.id == groupId })
+        }
+        ioScope.launch {
+            prefs.edit().remove("$KEY_GROUP_PREFIX$groupId").apply()
+        }
+    }
+
     fun clearAll() {
         memoryGroups = null
         memoryNotifications = null
