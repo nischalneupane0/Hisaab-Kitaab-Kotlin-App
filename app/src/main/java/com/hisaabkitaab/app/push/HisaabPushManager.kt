@@ -20,7 +20,16 @@ object HisaabPushManager {
 
     const val EXTRA_GROUP_ID = "hk_extra_group_id"
     const val EXTRA_TARGET_TAB = "hk_extra_target_tab"
+    const val EXTRA_EXPENSE_ID = "hk_extra_expense_id"
     const val EXTRA_RECEIPT_ID = "hk_extra_receipt_id"
+
+    fun targetTabForType(type: String): String = when {
+        type == "EXPENSE_DELETED" || type == "GROUP_RENAMED" || type == "GROUP_UPDATED" -> "activity"
+        type == "DEBT_REMINDER" -> "plan"
+        type.startsWith("SETTLEMENT_") -> "settlements"
+        type.startsWith("MEMBER_") || type == "ADDED_TO_GROUP" -> "members"
+        else -> "expenses"
+    }
 
     private val activeGroupId = AtomicReference<String?>(null)
 

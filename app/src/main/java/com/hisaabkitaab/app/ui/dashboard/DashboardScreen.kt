@@ -54,6 +54,7 @@ import com.hisaabkitaab.app.data.model.GroupSummaryDto
 import com.hisaabkitaab.app.data.model.NotificationDto
 import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiClient
+import com.hisaabkitaab.app.push.HisaabPushManager
 import com.hisaabkitaab.app.ui.components.AnimatedThemeIcon
 import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
 import com.hisaabkitaab.app.ui.components.LocalToastController
@@ -82,7 +83,7 @@ fun DashboardScreen(
     onRefreshNotifications: () -> Unit,
     onMarkNotificationRead: (String) -> Unit,
     onMarkAllNotificationsRead: () -> Unit,
-    onOpenGroup: (groupId: String, receiptId: String?) -> Unit,
+    onOpenGroup: (groupId: String, receiptId: String?, tab: String?, expenseId: String?) -> Unit,
     onOpenQrScanner: () -> Unit,
     onJoinCode: (String) -> Unit,
     onLogout: () -> Unit,
@@ -669,7 +670,7 @@ fun DashboardScreen(
                 GroupCard(
                     group = g,
                     coverUrl = api.resolveAssetUrl(g.coverUrl),
-                    onClick = { onOpenGroup(g.id, null) },
+                    onClick = { onOpenGroup(g.id, null, null, null) },
                     modifier = Modifier.animateItem(),
                 )
             }
@@ -686,7 +687,7 @@ fun DashboardScreen(
                 createDialogOpen = false
                 toast.show("Group created!", "Invite friends or add your first expense.", ToastKind.SUCCESS)
                 loadGroups()
-                onOpenGroup(groupId, null)
+                onOpenGroup(groupId, null, null, null)
             },
         )
     }
@@ -755,7 +756,11 @@ fun DashboardScreen(
                                             val receiptId = if (n.type == "SETTLEMENT_CONFIRMED") {
                                                 n.payload["settlementId"]?.toString()?.trim('"')
                                             } else null
-                                            onOpenGroup(gId, receiptId)
+                                            val expenseId = if (n.type == "EXPENSE_ADDED" || n.type == "EXPENSE_UPDATED") {
+                                                n.payload["expenseId"]?.toString()?.trim('"')
+                                            } else null
+                                            val tab = HisaabPushManager.targetTabForType(n.type)
+                                            onOpenGroup(gId, receiptId, tab, expenseId)
                                         }
                                     },
                             ) {

@@ -53,7 +53,9 @@ class MainActivity : ComponentActivity() {
     private data class PendingPushNavigation(
         val groupId: String,
         val targetTab: String? = null,
+        val expenseId: String? = null,
         val receiptId: String? = null,
+        val nonce: Long = System.nanoTime(),
     )
 
     private var pendingJoinCode = mutableStateOf<String?>(null)
@@ -184,32 +186,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Navigate if opened from an invite deep link
-            val deepCode by pendingJoinCode
-            LaunchedEffect(deepCode) {
-                if (!deepCode.isNullOrBlank()) {
-                    navController.navigate("join/$deepCode")
-                    pendingJoinCode.value = null
-                }
-            }
-
-            // Navigate if opened by tapping an OS push notification (even from cold start)
-            val pushNav by pendingPushNav
-            LaunchedEffect(pushNav, currentUser?.id) {
-                val target = pushNav ?: return@LaunchedEffect
-                if (currentUser != null) {
-                    val params = buildList {
-                        if (!target.receiptId.isNullOrBlank()) add("receipt=${target.receiptId}")
-                        if (!target.targetTab.isNullOrBlank()) add("tab=${target.targetTab}")
-                    }
-                    val query = if (params.isNotEmpty()) "?${params.joinToString("&")}" else ""
-                    navController.navigate("group/${target.groupId}$query") {
-                        launchSingleTop = true
-                    }
-                    pendingPushNav.value = null
-                }
-            }
-
             CompositionLocalProvider(
                 LocalCalendarSystem provides calendarSystem,
                 LocalToastController provides toastController,
@@ -318,8 +294,16 @@ class MainActivity : ComponentActivity() {
                                         toastController.show("All caught up", "Notifications marked as read.", ToastKind.INFO)
                                     }
                                 },
-                                onOpenGroup = { groupId, receiptId ->
-                                    val suffix = if (!receiptId.isNullOrBlank()) "?receipt=$receiptId" else ""
+                                onOpenGroup = { groupId, receiptId, tab, expenseId ->
+                                    val params = buildList {
+                                        if (!receiptId.isNullOrBlank()) add("receipt=$receiptId")
+                                        if (!tab.isNullOrBlank()) add("tab=$tab")
+                                        if (!expenseId.isNullOrBlank()) add("expense=$expenseId")
+                                        if (!receiptId.isNullOrBlank() || !tab.isNullOrBlank() || !expenseId.isNullOrBlank()) {
+                                            add("nonce=${System.nanoTime()}")
+                                        }
+                                    }
+                                    val suffix = if (params.isNotEmpty()) "?${params.joinToString("&")}" else ""
                                     navController.navigate("group/$groupId$suffix")
                                 },
                                 onOpenQrScanner = { navController.navigate("qr") },
@@ -348,7 +332,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     composable(
-                        route = "group/{groupId}?receipt={receipt}&tab={tab}",
+                        route = "group/{groupId}?receipt={receipt}&tab={tab}&expense={expense}&nonce={nonce}",
                         arguments = listOf(
                             navArgument("groupId") { type = NavType.StringType },
                             navArgument("receipt") {
@@ -361,17 +345,30 @@ class MainActivity : ComponentActivity() {
                                 nullable = true
                                 defaultValue = null
                             },
+                            navArgument("expense") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
+                            navArgument("nonce") {
+                                type = NavType.LongType
+                                defaultValue = 0L
+                            },
                         ),
                     ) { entry ->
                         val gId = entry.arguments?.getString("groupId").orEmpty()
                         val rId = entry.arguments?.getString("receipt")
                         val tabArg = entry.arguments?.getString("tab")
+                        val expId = entry.arguments?.getString("expense")
+                        val nonce = entry.arguments?.getLong("nonce") ?: 0L
                         GroupDetailScreen(
                             api = api,
                             cacheStore = cacheStore,
                             groupId = gId,
                             initialReceiptId = rId,
                             initialTab = tabArg,
+                            initialExpenseId = expId,
+                            focusNonce = nonce,
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -405,6 +402,39 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                         )
+                    }
+                }
+
+                // Handle deep links & OS push notification taps AFTER NavHost attaches its graph
+                val deepCode by pendingJoinCode
+                LaunchedEffect(deepCode) {
+                    if (!deepCode.isNullOrBlank()) {
+                        while (navController.currentDestination == null) {
+                            delay(25L)
+                        }
+                        navController.navigate("join/$deepCode")
+                        pendingJoinCode.value = null
+                    }
+                }
+
+                val pushNav by pendingPushNav
+                LaunchedEffect(pushNav, currentUser?.id) {
+                    val target = pushNav ?: return@LaunchedEffect
+                    if (currentUser != null) {
+                        while (navController.currentDestination == null) {
+                            delay(25L)
+                        }
+                        val params = buildList {
+                            if (!target.receiptId.isNullOrBlank()) add("receipt=${target.receiptId}")
+                            if (!target.targetTab.isNullOrBlank()) add("tab=${target.targetTab}")
+                            if (!target.expenseId.isNullOrBlank()) add("expense=${target.expenseId}")
+                            add("nonce=${target.nonce}")
+                        }
+                        val route = "group/${target.groupId}?${params.joinToString("&")}"
+                        navController.navigate(route) {
+                            popUpTo("dashboard") { inclusive = false }
+                        }
+                        pendingPushNav.value = null
                     }
                 }
 
@@ -443,10 +473,13 @@ class MainActivity : ComponentActivity() {
             pendingPushNav.value = PendingPushNavigation(
                 groupId = pushGroupId,
                 targetTab = intent.getStringExtra(HisaabPushManager.EXTRA_TARGET_TAB),
+                expenseId = intent.getStringExtra(HisaabPushManager.EXTRA_EXPENSE_ID),
                 receiptId = intent.getStringExtra(HisaabPushManager.EXTRA_RECEIPT_ID),
+                nonce = System.nanoTime(),
             )
             intent.removeExtra(HisaabPushManager.EXTRA_GROUP_ID)
             intent.removeExtra(HisaabPushManager.EXTRA_TARGET_TAB)
+            intent.removeExtra(HisaabPushManager.EXTRA_EXPENSE_ID)
             intent.removeExtra(HisaabPushManager.EXTRA_RECEIPT_ID)
             return
         }

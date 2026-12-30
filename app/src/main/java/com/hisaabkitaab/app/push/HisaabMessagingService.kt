@@ -69,6 +69,8 @@ class HisaabMessagingService : FirebaseMessagingService() {
         val actorName = data["actorName"]?.takeIf { it.isNotBlank() }
         val actorAvatarUrl = data["actorAvatarUrl"]?.takeIf { it.isNotBlank() }
         val targetTab = data["targetTab"]?.takeIf { it.isNotBlank() }
+            ?: HisaabPushManager.targetTabForType(type)
+        val expenseId = data["expenseId"]?.takeIf { it.isNotBlank() }
         val receiptId = data["receiptId"]?.takeIf { it.isNotBlank() }
         val notificationIdKey = data["notificationId"]?.takeIf { it.isNotBlank() }
             ?: "${groupId}_${System.currentTimeMillis()}"
@@ -90,14 +92,18 @@ class HisaabMessagingService : FirebaseMessagingService() {
         val avatarBitmap = loadCircularAvatarBitmap(app, actorAvatarUrl, actorName ?: title)
         val styledBody = buildBoldActorText(body, actorName)
 
+        val notifId = notificationIdKey.hashCode()
         val tapIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            action = "com.hisaabkitaab.app.OPEN_PUSH_$notifId"
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
             if (groupId.isNotBlank()) putExtra(HisaabPushManager.EXTRA_GROUP_ID, groupId)
-            if (targetTab != null) putExtra(HisaabPushManager.EXTRA_TARGET_TAB, targetTab)
+            putExtra(HisaabPushManager.EXTRA_TARGET_TAB, targetTab)
+            if (expenseId != null) putExtra(HisaabPushManager.EXTRA_EXPENSE_ID, expenseId)
             if (receiptId != null) putExtra(HisaabPushManager.EXTRA_RECEIPT_ID, receiptId)
         }
 
-        val notifId = notificationIdKey.hashCode()
         val pendingIntent = PendingIntent.getActivity(
             this,
             notifId,

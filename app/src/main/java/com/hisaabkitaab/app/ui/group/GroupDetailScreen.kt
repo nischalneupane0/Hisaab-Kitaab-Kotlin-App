@@ -87,6 +87,8 @@ fun GroupDetailScreen(
     groupId: String,
     initialReceiptId: String? = null,
     initialTab: String? = null,
+    initialExpenseId: String? = null,
+    focusNonce: Long = 0L,
     onBack: () -> Unit,
 ) {
     val hk = LocalHisaabColors.current
@@ -127,7 +129,7 @@ fun GroupDetailScreen(
     var settlements by remember(groupId) { mutableStateOf(cachedBundle?.settlements ?: emptyList()) }
     var debounceJob by remember { mutableStateOf<Job?>(null) }
 
-    var selectedTab by remember(groupId, initialTab) {
+    var selectedTab by remember(groupId, initialTab, focusNonce) {
         mutableStateOf(
             when (initialTab?.lowercase()) {
                 "members" -> GroupTab.MEMBERS
@@ -147,7 +149,9 @@ fun GroupDetailScreen(
     var inviteDialogOpen by remember { mutableStateOf(false) }
     var settingsDialogOpen by remember { mutableStateOf(false) }
     var receiptSettlement by remember { mutableStateOf<SettlementDto?>(null) }
-    var initialReceiptHandled by remember { mutableStateOf(false) }
+    var initialReceiptHandled by remember(groupId, initialReceiptId, focusNonce) { mutableStateOf(false) }
+    var initialExpenseHandled by remember(groupId, initialExpenseId, focusNonce) { mutableStateOf(false) }
+    var initialScrollHandled by remember(groupId, initialTab, focusNonce) { mutableStateOf(false) }
 
     var settleDialogState by remember {
         mutableStateOf<Triple<String?, String?, Long?>?>(null)
@@ -208,8 +212,32 @@ fun GroupDetailScreen(
         }
     }
 
-    LaunchedEffect(groupId) {
+    LaunchedEffect(groupId, focusNonce) {
         loadAll()
+    }
+
+    // Automatically open the exact expense detail when redirected from an expense push/notification
+    LaunchedEffect(expenses, initialExpenseId, focusNonce) {
+        if (!initialExpenseHandled && !initialExpenseId.isNullOrBlank()) {
+            val match = expenses.firstOrNull { it.id == initialExpenseId }
+            if (match != null) {
+                selectedTab = GroupTab.EXPENSES
+                selectedExpenseDetail = match
+                initialExpenseHandled = true
+            }
+        }
+    }
+
+    // Automatically open the exact verified payment receipt when redirected from a settlement push/notification
+    LaunchedEffect(settlements, initialReceiptId, focusNonce) {
+        if (!initialReceiptHandled && !initialReceiptId.isNullOrBlank()) {
+            val match = settlements.firstOrNull { it.id == initialReceiptId && it.status == "CONFIRMED" }
+            if (match != null) {
+                selectedTab = GroupTab.SETTLEMENTS
+                receiptSettlement = match
+                initialReceiptHandled = true
+            }
+        }
     }
 
     DisposableEffect(groupId) {
@@ -400,6 +428,22 @@ fun GroupDetailScreen(
                 .padding(padding),
         ) {
         val listState = rememberLazyListState()
+        // Smoothly scroll directly to the targeted section when opened from a push/in-app notification
+        LaunchedEffect(detail != null, initialTab, focusNonce, pendingForMe.isNotEmpty()) {
+            if (detail != null && !initialScrollHandled && !initialTab.isNullOrBlank()) {
+                initialScrollHandled = true
+                delay(180L)
+                val targetIndex = when (initialTab.lowercase()) {
+                    "plan" -> if (pendingForMe.isNotEmpty()) 2 else 1
+                    "expenses", "members", "settlements", "activity" ->
+                        if (pendingForMe.isNotEmpty()) 3 else 2
+                    else -> 0
+                }
+                if (targetIndex > 0) {
+                    runCatching { listState.animateScrollToItem(targetIndex) }
+                }
+            }
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
