@@ -217,7 +217,7 @@ fun AuthScreen(
                                 iconBg = hk.settledSoft,
                                 iconTint = hk.settledText,
                                 title = "Verified Payment Receipts",
-                                subtitle = "Track eSewa, Khalti, IME Pay, Bank & Cash with confirmation.",
+                                subtitle = "Track eSewa, Khalti by IME, Bank & Cash with confirmation.",
                             )
                         }
 

@@ -11,9 +11,12 @@
 }
 -keepclassmembers class com.hisaabkitaab.app.data.remote.ApiClient$* { *; }
 
-# Android Credential Manager & Google Identity
+# Android Credential Manager, Play Services Auth & Google Identity (required under R8 full mode)
 -keep class androidx.credentials.** { *; }
+-keep class androidx.credentials.playservices.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class com.google.android.gms.auth.api.identity.** { *; }
+-keep class com.google.android.gms.common.api.** { *; }
 
 # Strip verbose debug/info logs in release builds for faster runtime
 -assumenosideeffects class android.util.Log {
