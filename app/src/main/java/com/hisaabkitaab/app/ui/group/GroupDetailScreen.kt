@@ -179,6 +179,7 @@ fun GroupDetailScreen(
     var expenseToDelete by remember { mutableStateOf<ExpenseDto?>(null) }
     var inviteDialogOpen by remember { mutableStateOf(false) }
     var receiptSettlement by remember { mutableStateOf<SettlementDto?>(null) }
+    var viewingProofUrl by remember { mutableStateOf<String?>(null) }
     var initialReceiptHandled by remember(groupId, initialReceiptId, focusNonce) { mutableStateOf(false) }
     var initialExpenseHandled by remember(groupId, initialExpenseId, focusNonce) { mutableStateOf(false) }
     var initialScrollHandled by remember(groupId, initialTab, focusNonce) { mutableStateOf(false) }
@@ -875,6 +876,28 @@ fun GroupDetailScreen(
                                             Spacer(Modifier.height(3.dp))
                                             PaymentMethodBadge(s.paymentMethod)
                                         }
+                                        val proofUrl = api.resolveAssetUrl(s.proofUrl)
+                                        if (!proofUrl.isNullOrBlank()) {
+                                            OutlinedButton(
+                                                onClick = { viewingProofUrl = proofUrl },
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, hk.border),
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = hk.cardAlt,
+                                                    contentColor = hk.inkPrimary,
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Image,
+                                                    contentDescription = "View proof",
+                                                    tint = hk.settledText,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Proof", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
@@ -1567,6 +1590,9 @@ fun GroupDetailScreen(
                                 currency = currency,
                                 calendarSystem = calendarSystem,
                                 onOpenReceipt = { receiptSettlement = s },
+                                onViewProof = api.resolveAssetUrl(s.proofUrl)?.let { url ->
+                                    { viewingProofUrl = url }
+                                },
                             )
                         }
                         if (hasMoreSettlements) {
@@ -1631,6 +1657,7 @@ fun GroupDetailScreen(
         if (settleReq != null) {
             SettleUpDialog(
                 api = api,
+                cacheStore = cacheStore,
                 groupId = groupId,
                 currencyCode = currency,
                 autoConfirm = group.autoConfirmSettlements,
@@ -1752,6 +1779,7 @@ fun GroupDetailScreen(
         val receipt = receiptSettlement
         if (receipt != null) {
             PaymentReceiptDialog(
+                api = api,
                 settlement = receipt,
                 groupName = group.name,
                 currencyCode = currency,
@@ -1759,6 +1787,14 @@ fun GroupDetailScreen(
                 toMember = memberMap[receipt.toMemberId],
                 confirmedByMember = receipt.confirmedByMemberId?.let { memberMap[it] },
                 onDismiss = { receiptSettlement = null },
+            )
+        }
+
+        val activeProofUrl = viewingProofUrl
+        if (!activeProofUrl.isNullOrBlank()) {
+            PaymentProofViewerDialog(
+                proofUrl = activeProofUrl,
+                onDismiss = { viewingProofUrl = null },
             )
         }
     }
@@ -2156,6 +2192,7 @@ private fun SettlementRowCard(
     currency: String,
     calendarSystem: CalendarSystem,
     onOpenReceipt: () -> Unit,
+    onViewProof: (() -> Unit)? = null,
 ) {
     val hk = LocalHisaabColors.current
     val settledTime = remember(settlement.createdAt, calendarSystem) {
@@ -2255,20 +2292,46 @@ private fun SettlementRowCard(
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
-            if (settlement.status == "CONFIRMED") {
-                OutlinedButton(
-                    onClick = onOpenReceipt,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, hk.settled.copy(alpha = 0.6f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = hk.settledSoft,
-                        contentColor = hk.settledText,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Icon(Icons.Rounded.Receipt, null, tint = hk.settledText, modifier = Modifier.size(HisaabSizes.iconInline))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Receipt", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.settledText)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (onViewProof != null) {
+                    OutlinedButton(
+                        onClick = onViewProof,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, hk.border),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = hk.cardAlt,
+                            contentColor = hk.inkPrimary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Image,
+                            contentDescription = "Payment screenshot",
+                            tint = hk.settledText,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Proof", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (settlement.status == "CONFIRMED") {
+                    OutlinedButton(
+                        onClick = onOpenReceipt,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, hk.settled.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = hk.settledSoft,
+                            contentColor = hk.settledText,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Rounded.Receipt, null, tint = hk.settledText, modifier = Modifier.size(HisaabSizes.iconInline))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Receipt", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.settledText)
+                    }
                 }
             }
         }

@@ -356,8 +356,9 @@ fun DashboardScreen(
                 val res = api.listGroups()
                 groups = res.groups
                 cacheStore.saveGroups(res.groups)
-                // Quietly prefetch active groups into disk cache so they open cleanly offline
+                // Quietly prefetch active groups & user's own payment QRs so they open cleanly offline
                 cacheStore.prefetchGroupBundles(api, res.groups.map { it.id })
+                cacheStore.prefetchMyPaymentQrs(api)
                 error = null
             } catch (e: Exception) {
                 if (groups.isEmpty()) {
@@ -1567,7 +1568,7 @@ fun DashboardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(hk.cardAlt)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

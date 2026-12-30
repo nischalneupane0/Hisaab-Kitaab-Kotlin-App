@@ -89,12 +89,107 @@ object CoverImageCompressor {
     const val QR_SOFT_TARGET_BYTES = 110 * 1024 // Crisp scannable QR target (~30-110 KB)
     const val QR_HARD_MAX_BYTES = 180 * 1024    // Well below the 260 KB API ceiling
 
+    const val PROOF_PRIMARY_MAX_EDGE = 1280
+    const val PROOF_FALLBACK_MAX_EDGE = 960
+    const val PROOF_SOFT_TARGET_BYTES = 130 * 1024 // Crisp readable transaction screenshot (~50-130 KB)
+    const val PROOF_HARD_MAX_BYTES = 240 * 1024    // Well below the 280 KB API ceiling
+
     private const val PRIMARY_MAX_QUALITY = 84
     private const val PRIMARY_MIN_QUALITY = 62
     private const val FALLBACK_MAX_QUALITY = 80
     private const val FALLBACK_MIN_QUALITY = 56
     private const val QR_MAX_QUALITY = 86
     private const val QR_MIN_QUALITY = 64
+
+    /**
+     * Compresses an already-decoded QR bitmap while preserving its full original aspect ratio
+     * (no cropping), rendering onto a pure white quiet zone under 110 KB WebP.
+     */
+    suspend fun compressPaymentQrBitmap(source: Bitmap): CompressedCoverImage? = withContext(Dispatchers.IO) {
+        runCatching {
+            if (source.isRecycled) return@runCatching null
+            val (w1, h1) = computeScaledDimensions(source.width, source.height, QR_PRIMARY_MAX_EDGE)
+            val primaryQr = renderQrBitmap(source, w1, h1)
+            val primaryResult = try {
+                compressBitmapAdaptive(
+                    bitmap = primaryQr,
+                    minQuality = QR_MIN_QUALITY,
+                    maxQuality = QR_MAX_QUALITY,
+                    softTargetBytes = QR_SOFT_TARGET_BYTES,
+                )
+            } finally {
+                primaryQr.recycle()
+            }
+
+            if (primaryResult != null && primaryResult.sizeBytes <= QR_HARD_MAX_BYTES) {
+                return@runCatching primaryResult
+            }
+
+            val (w2, h2) = computeScaledDimensions(source.width, source.height, QR_FALLBACK_MAX_EDGE)
+            val fallbackQr = renderQrBitmap(source, w2, h2)
+            val fallbackResult = try {
+                compressBitmapAdaptive(
+                    bitmap = fallbackQr,
+                    minQuality = 58,
+                    maxQuality = 82,
+                    softTargetBytes = QR_SOFT_TARGET_BYTES,
+                )
+            } finally {
+                fallbackQr.recycle()
+            }
+
+            fallbackResult ?: primaryResult
+        }.getOrNull()
+    }
+
+    /**
+     * Silently compresses an optional payment screenshot proof for Settle Up without cropping
+     * (preserves tall phone screenshot aspect ratio so reference IDs & amounts stay crisp).
+     */
+    suspend fun compressPaymentProofUri(
+        context: Context,
+        uri: Uri,
+    ): CompressedCoverImage? = withContext(Dispatchers.IO) {
+        runCatching {
+            val decoded = decodeOrientedBitmapForQr(context, uri, maxDecodeDim = 1800)
+                ?: return@runCatching null
+            try {
+                val (w1, h1) = computeScaledDimensions(decoded.width, decoded.height, PROOF_PRIMARY_MAX_EDGE)
+                val primaryProof = renderQrBitmap(decoded, w1, h1)
+                val primaryResult = try {
+                    compressBitmapAdaptive(
+                        bitmap = primaryProof,
+                        minQuality = 60,
+                        maxQuality = 84,
+                        softTargetBytes = PROOF_SOFT_TARGET_BYTES,
+                    )
+                } finally {
+                    primaryProof.recycle()
+                }
+
+                if (primaryResult != null && primaryResult.sizeBytes <= PROOF_HARD_MAX_BYTES) {
+                    return@runCatching primaryResult
+                }
+
+                val (w2, h2) = computeScaledDimensions(decoded.width, decoded.height, PROOF_FALLBACK_MAX_EDGE)
+                val fallbackProof = renderQrBitmap(decoded, w2, h2)
+                val fallbackResult = try {
+                    compressBitmapAdaptive(
+                        bitmap = fallbackProof,
+                        minQuality = 56,
+                        maxQuality = 80,
+                        softTargetBytes = PROOF_SOFT_TARGET_BYTES,
+                    )
+                } finally {
+                    fallbackProof.recycle()
+                }
+
+                fallbackResult ?: primaryResult
+            } finally {
+                if (!decoded.isRecycled) decoded.recycle()
+            }
+        }.getOrNull()
+    }
 
     /**
      * Crops a user-framed 1:1 square QR region from [source] and silently compresses it on

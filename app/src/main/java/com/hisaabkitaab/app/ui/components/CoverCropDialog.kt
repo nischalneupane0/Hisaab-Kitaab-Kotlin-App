@@ -321,7 +321,7 @@ fun CoverCropDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(hk.cardAlt)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

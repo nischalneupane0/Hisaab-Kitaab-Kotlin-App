@@ -206,6 +206,7 @@ data class SettlementDto(
     val confirmedByMemberId: String? = null,
     val confirmedAt: String? = null,
     val createdAt: String,
+    val proofUrl: String? = null,
 )
 
 @Serializable
@@ -229,6 +230,11 @@ data class ConfirmSettlementResponse(
 @Serializable
 data class CoverUploadResponse(
     val coverUrl: String,
+)
+
+@Serializable
+data class ProofUploadResponse(
+    val proofUrl: String,
 )
 
 @Immutable

@@ -30,29 +30,34 @@ object QrGallerySaver {
     suspend fun saveQrToGallery(
         context: Context,
         imageHttpClient: OkHttpClient,
-        qrImageUrl: String,
+        qrImageUrl: String?,
         displayName: String,
         methodLabel: String,
+        cachedBytes: ByteArray? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            if (!SecurityValidators.isHttpsUrl(qrImageUrl)) {
-                throw IOException("Invalid QR image link.")
-            }
+            val rawBytes = if (cachedBytes != null && cachedBytes.isNotEmpty()) {
+                cachedBytes
+            } else {
+                if (qrImageUrl.isNullOrBlank() || !SecurityValidators.isHttpsUrl(qrImageUrl)) {
+                    throw IOException("Invalid QR image link.")
+                }
 
-            val req = Request.Builder().url(qrImageUrl).get().build()
-            val rawBytes = imageHttpClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) {
-                    throw IOException("Could not download QR (HTTP ${res.code}).")
+                val req = Request.Builder().url(qrImageUrl).get().build()
+                imageHttpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) {
+                        throw IOException("Could not download QR (HTTP ${res.code}).")
+                    }
+                    val body = res.body ?: throw IOException("Empty QR image response.")
+                    if (body.contentLength() > MAX_DOWNLOAD_BYTES) {
+                        throw IOException("QR image is unexpectedly large.")
+                    }
+                    val bytes = body.bytes()
+                    if (bytes.isEmpty() || bytes.size > MAX_DOWNLOAD_BYTES) {
+                        throw IOException("Invalid QR image payload.")
+                    }
+                    bytes
                 }
-                val body = res.body ?: throw IOException("Empty QR image response.")
-                if (body.contentLength() > MAX_DOWNLOAD_BYTES) {
-                    throw IOException("QR image is unexpectedly large.")
-                }
-                val bytes = body.bytes()
-                if (bytes.isEmpty() || bytes.size > MAX_DOWNLOAD_BYTES) {
-                    throw IOException("Invalid QR image payload.")
-                }
-                bytes
             }
 
             val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)

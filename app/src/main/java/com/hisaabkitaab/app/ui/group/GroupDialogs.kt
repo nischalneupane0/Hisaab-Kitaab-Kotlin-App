@@ -4,6 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -52,7 +56,9 @@ import com.hisaabkitaab.app.core.date.BsDate
 import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.*
+import com.hisaabkitaab.app.core.media.CoverImageCompressor
 import com.hisaabkitaab.app.core.media.QrGallerySaver
+import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.model.*
 import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.ui.components.*
@@ -668,7 +674,7 @@ fun AddEditExpenseDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(hk.cardAlt)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1223,7 +1229,8 @@ internal fun BsDatePickerDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .background(hk.cardAlt)
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1247,6 +1254,7 @@ internal fun BsDatePickerDialog(
 @Composable
 fun SettleUpDialog(
     api: ApiClient,
+    cacheStore: LocalCacheStore,
     groupId: String,
     currencyCode: String,
     autoConfirm: Boolean,
@@ -1296,15 +1304,22 @@ fun SettleUpDialog(
     }
     var paymentMethod by remember { mutableStateOf("ESEWA") }
     var note by remember { mutableStateOf("") }
+    var proofImageUri by remember { mutableStateOf<Uri?>(null) }
+    var uploadingProof by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val proofPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri -> if (uri != null) proofImageUri = uri }
 
     val fromMember = activeMembers.firstOrNull { it.id == fromId }
     val toMember = activeMembers.firstOrNull { it.id == toId }
     val isMarkReceived = toMember?.id == myMemberId
 
-    // Fetch receiver's uploaded payment QRs (cached per member for instant method switching)
+    // Fetch & locally cache receiver's uploaded payment QRs (works online & offline)
     val qrCacheByMember = remember { mutableStateMapOf<String, List<PaymentQrDto>>() }
+    val qrBytesCache = remember { mutableStateMapOf<String, ByteArray>() }
     var loadingReceiverQrs by remember { mutableStateOf(false) }
     var downloadingQr by remember { mutableStateOf(false) }
     var fullQrPreviewOpen by remember { mutableStateOf(false) }
@@ -1316,16 +1331,35 @@ fun SettleUpDialog(
             loadingReceiverQrs = false
             return@LaunchedEffect
         }
-        if (qrCacheByMember.containsKey(toId)) {
+        // Immediately hydrate from encrypted local cache so QRs render offline in 0 ms
+        val localList = cacheStore.getMemberPaymentQrs(groupId, toId)
+        if (localList != null && !qrCacheByMember.containsKey(toId)) {
+            qrCacheByMember[toId] = localList
+            for (qr in localList) {
+                val imgKey = "member_${toId}_${qr.method.uppercase()}"
+                cacheStore.getQrImageBytes(imgKey)?.let { qrBytesCache[imgKey] = it }
+            }
+        }
+        if (qrCacheByMember.containsKey(toId) && localList == null) {
             loadingReceiverQrs = false
             return@LaunchedEffect
         }
-        loadingReceiverQrs = true
+        loadingReceiverQrs = localList == null
         try {
             val res = api.getMemberPaymentQrs(groupId, toId)
             qrCacheByMember[toId] = res.qrs
+            cacheStore.saveMemberPaymentQrs(groupId, toId, res.qrs)
+            for (qr in res.qrs) {
+                val imgKey = "member_${toId}_${qr.method.uppercase()}"
+                val bytes = cacheStore.ensureQrImageCached(api, imgKey, qr.updatedAt, qr.qrUrl)
+                if (bytes != null) {
+                    qrBytesCache[imgKey] = bytes
+                }
+            }
         } catch (_: Exception) {
-            qrCacheByMember[toId] = emptyList()
+            if (!qrCacheByMember.containsKey(toId)) {
+                qrCacheByMember[toId] = emptyList()
+            }
         } finally {
             loadingReceiverQrs = false
         }
@@ -1340,12 +1374,18 @@ fun SettleUpDialog(
     val activeReceiverQrUrl = remember(activeReceiverQr?.qrUrl) {
         api.resolveAssetUrl(activeReceiverQr?.qrUrl)
     }
+    val activeReceiverQrBytes = activeReceiverQr?.let { qr ->
+        qrBytesCache["member_${toId}_${qr.method.uppercase()}"]
+    }
+    val activeReceiverQrModel: Any? = activeReceiverQrBytes ?: activeReceiverQrUrl
     val selectedMethodLabel = remember(paymentMethod) {
         PAYMENT_METHOD_OPTIONS.firstOrNull { it.id == paymentMethod }?.label ?: paymentMethod
     }
 
     fun triggerDownloadReceiverQr() {
-        val url = activeReceiverQrUrl ?: return
+        val url = activeReceiverQrUrl
+        val cachedBytes = activeReceiverQrBytes
+        if (url.isNullOrBlank() && cachedBytes == null) return
         val receiverName = toMember?.displayName ?: "Friend"
         if (downloadingQr) return
         downloadingQr = true
@@ -1356,6 +1396,7 @@ fun SettleUpDialog(
                 qrImageUrl = url,
                 displayName = receiverName,
                 methodLabel = selectedMethodLabel,
+                cachedBytes = cachedBytes,
             )
             downloadingQr = false
             if (result.isSuccess) {
@@ -1714,7 +1755,7 @@ fun SettleUpDialog(
                                             )
                                         }
                                     }
-                                    !activeReceiverQrUrl.isNullOrBlank() -> {
+                                    activeReceiverQrModel != null -> {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1754,7 +1795,7 @@ fun SettleUpDialog(
                                                 .padding(12.dp),
                                         ) {
                                             AsyncImage(
-                                                model = activeReceiverQrUrl,
+                                                model = activeReceiverQrModel,
                                                 contentDescription = "${toMember.displayName} $selectedMethodLabel QR",
                                                 contentScale = ContentScale.Fit,
                                                 modifier = Modifier
@@ -1872,6 +1913,92 @@ fun SettleUpDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
+                    // Optional Payment Screenshot Proof (no cropper, silently compressed before upload)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Payment Screenshot (optional)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = hk.inkSecondary,
+                        )
+                        if (proofImageUri != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(hk.cardAlt)
+                                    .border(1.dp, hk.border, RoundedCornerShape(12.dp))
+                                    .padding(10.dp),
+                            ) {
+                                AsyncImage(
+                                    model = proofImageUri,
+                                    contentDescription = "Selected payment screenshot",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White)
+                                        .border(1.dp, hk.border.copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
+                                )
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Screenshot attached",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = hk.inkPrimary,
+                                    )
+                                    Text(
+                                        text = "Receiver can inspect this proof before confirming.",
+                                        fontSize = 11.sp,
+                                        color = hk.inkSecondary,
+                                    )
+                                }
+                                IconButton(
+                                    enabled = !submitting,
+                                    onClick = { proofImageUri = null },
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Remove screenshot",
+                                        tint = hk.crimsonText,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                enabled = !submitting,
+                                onClick = {
+                                    proofPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, hk.border),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = hk.cardAlt,
+                                    contentColor = hk.inkPrimary,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AddPhotoAlternate,
+                                    contentDescription = null,
+                                    tint = hk.settledText,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Attach Payment Screenshot",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+
                     if (isMarkReceived) {
                         Surface(color = hk.settledSoft, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Text(
@@ -1898,7 +2025,7 @@ fun SettleUpDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(hk.cardAlt)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.End,
                 ) {
                     TextButton(enabled = !submitting, onClick = onDismiss) {
@@ -1929,27 +2056,59 @@ fun SettleUpDialog(
                                             note = note.trim(),
                                         ),
                                     )
-                                    onSettled(res.settlement)
+                                    var finalSettlement = res.settlement
+                                    val selectedProof = proofImageUri
+                                    if (selectedProof != null) {
+                                        uploadingProof = true
+                                        runCatching {
+                                            val compressed = CoverImageCompressor.compressPaymentProofUri(context, selectedProof)
+                                            if (compressed != null) {
+                                                val uploaded = api.uploadSettlementProof(
+                                                    groupId = groupId,
+                                                    settlementId = res.settlement.id,
+                                                    bytes = compressed.bytes,
+                                                    contentType = compressed.mimeType,
+                                                )
+                                                finalSettlement = res.settlement.copy(proofUrl = uploaded.proofUrl)
+                                            }
+                                        }
+                                        uploadingProof = false
+                                    }
+                                    onSettled(finalSettlement)
                                 } catch (e: Exception) {
                                     error = e.message ?: "Failed to record settlement"
                                 } finally {
+                                    uploadingProof = false
                                     submitting = false
                                 }
                             }
                         },
                     ) {
-                        Text(
-                            if (submitting) "Saving..." else if (isMarkReceived) "Confirm Received" else "Record Payment",
-                            fontWeight = FontWeight.Bold,
-                        )
+                        if (submitting) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (uploadingProof) "Uploading screenshot..." else "Saving...",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        } else {
+                            Text(
+                                if (isMarkReceived) "Confirm Received" else "Record Payment",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    // Full-Screen White-Backed Receiver QR Zoom Dialog
-    if (fullQrPreviewOpen && !activeReceiverQrUrl.isNullOrBlank() && toMember != null) {
+    // Full-Screen White-Backed Receiver QR Zoom Dialog (works online & offline)
+    if (fullQrPreviewOpen && activeReceiverQrModel != null && toMember != null) {
         Dialog(
             onDismissRequest = { fullQrPreviewOpen = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -2000,7 +2159,7 @@ fun SettleUpDialog(
                             .padding(14.dp),
                     ) {
                         AsyncImage(
-                            model = activeReceiverQrUrl,
+                            model = activeReceiverQrModel,
                             contentDescription = "${toMember.displayName} full QR",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
@@ -2013,7 +2172,7 @@ fun SettleUpDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(hk.cardAlt)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         OutlinedButton(
@@ -2232,7 +2391,7 @@ fun InviteDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(hk.cardAlt)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2304,6 +2463,7 @@ fun InviteDialog(
 
 @Composable
 fun PaymentReceiptDialog(
+    api: ApiClient,
     settlement: SettlementDto,
     groupName: String,
     currencyCode: String,
@@ -2317,6 +2477,8 @@ fun PaymentReceiptDialog(
     val calendarSystem = LocalCalendarSystem.current
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
+    var proofZoomOpen by remember { mutableStateOf(false) }
+    val resolvedProofUrl = remember(settlement.proofUrl) { api.resolveAssetUrl(settlement.proofUrl) }
 
     val receiptRef = "HK-${settlement.id.replace("-", "").take(8).uppercase()}"
     val formattedAmount = CurrencyFormatter.format(settlement.amount, currencyCode)
@@ -2474,6 +2636,50 @@ fun PaymentReceiptDialog(
                             ReceiptRow("Note", "\"${settlement.note}\"")
                         }
                     }
+
+                    if (!resolvedProofUrl.isNullOrBlank()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                                .background(hk.cardAlt)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Payment Screenshot", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary)
+                                Text(
+                                    text = "Tap to zoom",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = hk.settledText,
+                                )
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White)
+                                    .clickable { proofZoomOpen = true }
+                                    .padding(6.dp),
+                            ) {
+                                AsyncImage(
+                                    model = resolvedProofUrl,
+                                    contentDescription = "Payment screenshot proof",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 140.dp, max = 210.dp),
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Footer actions
@@ -2482,7 +2688,7 @@ fun PaymentReceiptDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(hk.cardAlt)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2530,6 +2736,97 @@ fun PaymentReceiptDialog(
                         shape = RoundedCornerShape(10.dp),
                     ) {
                         Text("Done", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
+    if (proofZoomOpen && !resolvedProofUrl.isNullOrBlank()) {
+        PaymentProofViewerDialog(
+            proofUrl = resolvedProofUrl,
+            onDismiss = { proofZoomOpen = false },
+        )
+    }
+}
+
+@Composable
+fun PaymentProofViewerDialog(
+    proofUrl: String,
+    onDismiss: () -> Unit,
+) {
+    val hk = LocalHisaabColors.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            color = hk.card,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 400.dp)
+                .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hk.cardAlt)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Image,
+                        contentDescription = null,
+                        tint = hk.settledText,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "Payment Screenshot",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp,
+                        color = hk.inkPrimary,
+                    )
+                }
+                HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(hk.cardAlt)
+                        .border(1.dp, hk.border.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                        .padding(8.dp),
+                ) {
+                    AsyncImage(
+                        model = proofUrl,
+                        contentDescription = "Payment screenshot",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 220.dp, max = 440.dp),
+                    )
+                }
+                HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hk.cardAlt)
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = hk.crimson,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text("Close", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -2887,7 +3184,7 @@ fun ExpenseDetailDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(hk.cardAlt)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -3438,7 +3735,7 @@ fun CustomDateRangePickerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(hk.cardAlt)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

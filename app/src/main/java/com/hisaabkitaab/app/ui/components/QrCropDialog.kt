@@ -11,12 +11,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -24,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -74,6 +77,7 @@ fun QrCropDialog(
     var cropping by remember { mutableStateOf(false) }
 
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
+    var keepOriginal by remember(imageUri) { mutableStateOf(false) }
     var zoom by remember(imageUri) { mutableFloatStateOf(1f) }
     var offsetX by remember(imageUri) { mutableFloatStateOf(0f) }
     var offsetY by remember(imageUri) { mutableFloatStateOf(0f) }
@@ -155,7 +159,7 @@ fun QrCropDialog(
                     }
 
                     TextButton(
-                        enabled = !cropping && bmp != null && (zoom != 1f || offsetX != 0f || offsetY != 0f),
+                        enabled = !cropping && !keepOriginal && bmp != null && (zoom != 1f || offsetX != 0f || offsetY != 0f),
                         onClick = {
                             zoom = 1f
                             offsetX = 0f
@@ -166,7 +170,7 @@ fun QrCropDialog(
                         Icon(
                             Icons.Rounded.RestartAlt,
                             contentDescription = "Reset crop",
-                            tint = if (zoom != 1f || offsetX != 0f || offsetY != 0f) hk.crimsonText else hk.inkMuted,
+                            tint = if (!keepOriginal && (zoom != 1f || offsetX != 0f || offsetY != 0f)) hk.crimsonText else hk.inkMuted,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(4.dp))
@@ -174,12 +178,95 @@ fun QrCropDialog(
                             text = "Reset",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (zoom != 1f || offsetX != 0f || offsetY != 0f) hk.crimsonText else hk.inkMuted,
+                            color = if (!keepOriginal && (zoom != 1f || offsetX != 0f || offsetY != 0f)) hk.crimsonText else hk.inkMuted,
                         )
                     }
                 }
                 HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
 
+                // Mode Switcher: Crop 1:1 vs Original Size (no crop)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hk.card)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(hk.cardAlt)
+                            .border(1.dp, hk.border, RoundedCornerShape(12.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf(false to "Crop 1:1", true to "Original Size").forEach { (isOrig, label) ->
+                            val selected = keepOriginal == isOrig
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) hk.crimson else Color.Transparent)
+                                    .clickable(enabled = !cropping) { keepOriginal = isOrig }
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isOrig) Icons.Rounded.CropFree else Icons.Rounded.Crop,
+                                    contentDescription = null,
+                                    tint = if (selected) Color.White else hk.inkPrimary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color.White else hk.inkPrimary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Stage (Full Original Preview OR Interactive 1:1 Square Cropper)
+                if (keepOriginal) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(316.dp)
+                            .background(Color(0xFF100E0E))
+                            .padding(18.dp),
+                    ) {
+                        when {
+                            loadError != null -> {
+                                Text(loadError!!, color = Color.White, fontSize = 13.sp)
+                            }
+                            bmp == null -> {
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
+                            }
+                            else -> {
+                                val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White)
+                                        .padding(10.dp),
+                                ) {
+                                    Image(
+                                        bitmap = imageBitmap,
+                                        contentDescription = "Original QR preview",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
                 // Interactive Square Crop Stage
                 Box(
                     contentAlignment = Alignment.Center,
@@ -306,6 +393,7 @@ fun QrCropDialog(
                         )
                     }
                 }
+                }
 
                 // Footer Actions
                 HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
@@ -313,7 +401,7 @@ fun QrCropDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(hk.cardAlt)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -334,27 +422,32 @@ fun QrCropDialog(
                     }
 
                     Button(
-                        enabled = !cropping && bmp != null && cropSidePx > 1f,
+                        enabled = !cropping && bmp != null && (keepOriginal || cropSidePx > 1f),
                         onClick = {
                             val currentBmp = bmp ?: return@Button
                             cropping = true
+                            val useOriginal = keepOriginal
                             val totalScale = baseScale * zoom
                             val capturedCropSide = cropSidePx
                             val capturedOffsetX = offsetX
                             val capturedOffsetY = offsetY
                             scope.launch {
-                                val compressed = CoverImageCompressor.cropAndCompressQrFromTransform(
-                                    source = currentBmp,
-                                    totalScale = totalScale,
-                                    cropSizePx = capturedCropSide,
-                                    offsetX = capturedOffsetX,
-                                    offsetY = capturedOffsetY,
-                                )
+                                val compressed = if (useOriginal) {
+                                    CoverImageCompressor.compressPaymentQrBitmap(currentBmp)
+                                } else {
+                                    CoverImageCompressor.cropAndCompressQrFromTransform(
+                                        source = currentBmp,
+                                        totalScale = totalScale,
+                                        cropSizePx = capturedCropSide,
+                                        offsetX = capturedOffsetX,
+                                        offsetY = capturedOffsetY,
+                                    )
+                                }
                                 cropping = false
                                 if (compressed != null) {
                                     onCropped(compressed)
                                 } else {
-                                    loadError = "Failed to crop image. Please try another photo."
+                                    loadError = "Failed to process image. Please try another photo."
                                 }
                             }
                         },

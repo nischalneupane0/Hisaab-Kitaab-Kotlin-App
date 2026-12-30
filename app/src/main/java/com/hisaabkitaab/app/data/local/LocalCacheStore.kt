@@ -1,8 +1,10 @@
 package com.hisaabkitaab.app.data.local
 
 import android.content.Context
+import android.util.Base64
 import com.hisaabkitaab.app.HisaabKitaabApp
 import com.hisaabkitaab.app.core.security.AppCrypto
+import com.hisaabkitaab.app.core.security.SecurityValidators
 import com.hisaabkitaab.app.data.model.ExpenseDto
 import com.hisaabkitaab.app.data.model.GroupDetailResponse
 import com.hisaabkitaab.app.data.model.GroupSummaryDto
@@ -16,8 +18,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import okhttp3.Request
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
@@ -57,6 +62,9 @@ class LocalCacheStore(context: Context) {
     @Volatile
     private var memoryPaymentQrs: List<PaymentQrDto>? = null
     private val memoryBundles = ConcurrentHashMap<String, CachedGroupBundle>()
+    private val memoryMemberQrs = ConcurrentHashMap<String, List<PaymentQrDto>>()
+    private val memoryQrImages = ConcurrentHashMap<String, ByteArray>()
+    private val qrCacheDir: File by lazy { File(appContext.filesDir, "qr_cache") }
 
     fun warmUp() {
         getGroups()
@@ -197,12 +205,139 @@ class LocalCacheStore(context: Context) {
         }
     }
 
+    fun getMemberPaymentQrs(groupId: String, memberId: String): List<PaymentQrDto>? {
+        val key = "${groupId}_$memberId"
+        memoryMemberQrs[key]?.let { return it }
+        val raw = readEncrypted("$KEY_MEMBER_QR_PREFIX$key") ?: return null
+        val parsed = runCatching {
+            json.decodeFromString(ListSerializer(PaymentQrDto.serializer()), raw)
+        }.getOrNull()
+        if (parsed != null) memoryMemberQrs[key] = parsed
+        return parsed
+    }
+
+    fun saveMemberPaymentQrs(groupId: String, memberId: String, qrs: List<PaymentQrDto>) {
+        val key = "${groupId}_$memberId"
+        memoryMemberQrs[key] = qrs
+        ioScope.launch {
+            val encoded = runCatching {
+                json.encodeToString(ListSerializer(PaymentQrDto.serializer()), qrs)
+            }.getOrNull() ?: return@launch
+            writeEncryptedAsync("$KEY_MEMBER_QR_PREFIX$key", encoded)
+        }
+    }
+
+    private fun qrSafeFile(cacheKey: String): File {
+        val safe = cacheKey.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        return File(qrCacheDir, "$safe.qrenc")
+    }
+
+    /**
+     * Reads an AES-256-GCM encrypted QR image blob from local storage so QRs render in 0 ms
+     * even in full offline / airplane mode after app restarts.
+     */
+    fun getQrImageBytes(cacheKey: String, expectedVersion: String? = null): ByteArray? {
+        val storedVer = prefs.getString("$KEY_QR_VER_PREFIX$cacheKey", null)
+        if (!expectedVersion.isNullOrBlank() && storedVer != null && storedVer != expectedVersion) {
+            return null
+        }
+        memoryQrImages[cacheKey]?.let { return it }
+        val file = qrSafeFile(cacheKey)
+        if (!file.exists()) return null
+        val decoded = runCatching {
+            val cipherText = file.readText(Charsets.UTF_8)
+            val b64 = AppCrypto.decryptString(cipherText) ?: return@runCatching null
+            Base64.decode(b64, Base64.NO_WRAP)
+        }.getOrNull()
+        if (decoded != null && decoded.isNotEmpty()) {
+            memoryQrImages[cacheKey] = decoded
+        }
+        return decoded
+    }
+
+    fun saveQrImageBytes(cacheKey: String, version: String, bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        memoryQrImages[cacheKey] = bytes
+        ioScope.launch {
+            runCatching {
+                qrCacheDir.mkdirs()
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val encrypted = AppCrypto.encryptString(b64) ?: return@runCatching
+                qrSafeFile(cacheKey).writeText(encrypted, Charsets.UTF_8)
+                prefs.edit().putString("$KEY_QR_VER_PREFIX$cacheKey", version).apply()
+            }
+        }
+    }
+
+    fun removeQrImage(cacheKey: String) {
+        memoryQrImages.remove(cacheKey)
+        ioScope.launch {
+            runCatching { qrSafeFile(cacheKey).delete() }
+            prefs.edit().remove("$KEY_QR_VER_PREFIX$cacheKey").apply()
+        }
+    }
+
+    /**
+     * Returns locally cached QR bytes if up-to-date, otherwise downloads over HTTPS via
+     * [ApiClient.imageHttpClient], encrypts to disk, and returns the bytes.
+     */
+    suspend fun ensureQrImageCached(
+        api: ApiClient,
+        cacheKey: String,
+        version: String,
+        qrUrl: String?,
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        getQrImageBytes(cacheKey, expectedVersion = version)?.let { return@withContext it }
+        val fullUrl = api.resolveAssetUrl(qrUrl)
+        if (fullUrl.isNullOrBlank() || !SecurityValidators.isHttpsUrl(fullUrl)) {
+            return@withContext getQrImageBytes(cacheKey)
+        }
+        val fetched = runCatching {
+            val req = Request.Builder().url(fullUrl).get().build()
+            api.imageHttpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val body = res.body ?: return@use null
+                if (body.contentLength() > 2L * 1024L * 1024L) return@use null
+                val bytes = body.bytes()
+                bytes.takeIf { it.isNotEmpty() && it.size <= 2 * 1024 * 1024 }
+            }
+        }.getOrNull()
+
+        if (fetched != null) {
+            saveQrImageBytes(cacheKey, version, fetched)
+            return@withContext fetched
+        }
+        getQrImageBytes(cacheKey)
+    }
+
+    /**
+     * Quietly prefetches the signed-in user's own payment QRs (metadata + encrypted image bytes)
+     * in the background while online so My Payment QRs is always viewable offline.
+     */
+    fun prefetchMyPaymentQrs(api: ApiClient) {
+        ioScope.launch {
+            runCatching {
+                val res = api.listMyPaymentQrs()
+                saveMyPaymentQrs(res.qrs)
+                for (qr in res.qrs) {
+                    val key = "my_${qr.method.uppercase()}"
+                    ensureQrImageCached(api, key, qr.updatedAt, qr.qrUrl)
+                }
+            }
+        }
+    }
+
     fun clearAll() {
         memoryGroups = null
         memoryNotifications = null
         memoryPaymentQrs = null
         memoryBundles.clear()
+        memoryMemberQrs.clear()
+        memoryQrImages.clear()
         prefs.edit().clear().apply()
+        ioScope.launch {
+            runCatching { qrCacheDir.deleteRecursively() }
+        }
     }
 
     companion object {
@@ -210,5 +345,7 @@ class LocalCacheStore(context: Context) {
         private const val KEY_NOTIFICATIONS = "notifications_bundle"
         private const val KEY_PAYMENT_QRS = "my_payment_qrs"
         private const val KEY_GROUP_PREFIX = "group_bundle_"
+        private const val KEY_MEMBER_QR_PREFIX = "member_qrs_"
+        private const val KEY_QR_VER_PREFIX = "qr_img_ver_"
     }
 }

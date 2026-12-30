@@ -300,6 +300,19 @@ class ApiClient(
             MemberPaymentQrsResponse.serializer(),
         )
 
+    suspend fun uploadSettlementProof(
+        groupId: String,
+        settlementId: String,
+        bytes: ByteArray,
+        contentType: String = "image/webp",
+    ): ProofUploadResponse =
+        execute(
+            "PUT",
+            "/settlement-proofs/groups/$groupId/$settlementId",
+            ProofUploadResponse.serializer(),
+            bytes.toRequestBody(contentType.toMediaType()),
+        )
+
     suspend fun leaveGroup(groupId: String): LeaveGroupResponse =
         execute(
             "POST",

@@ -93,13 +93,20 @@ fun MyPaymentQrsScreen(
     var qrsByMethod by remember {
         mutableStateOf((cachedQrs ?: emptyList()).associateBy { it.method.uppercase() })
     }
+    var qrBytesByMethod by remember {
+        mutableStateOf(
+            QR_PLATFORMS.mapNotNull { spec ->
+                cacheStore.getQrImageBytes("my_${spec.id}")?.let { spec.id to it }
+            }.toMap()
+        )
+    }
     var loading by remember { mutableStateOf(cachedQrs == null) }
     var uploadingMethod by remember { mutableStateOf<String?>(null) }
     var removingMethod by remember { mutableStateOf<String?>(null) }
     var pendingPickMethod by remember { mutableStateOf<String?>(null) }
     var pendingCrop by remember { mutableStateOf<Pair<QrPlatformSpec, Uri>?>(null) }
     var confirmRemoveSpec by remember { mutableStateOf<QrPlatformSpec?>(null) }
-    var previewSpecAndUrl by remember { mutableStateOf<Pair<QrPlatformSpec, String>?>(null) }
+    var previewSpecAndModel by remember { mutableStateOf<Pair<QrPlatformSpec, Any>?>(null) }
 
     fun requireOnline(action: String): Boolean {
         if (isOnline) return true
@@ -119,8 +126,24 @@ fun MyPaymentQrsScreen(
         scope.launch {
             try {
                 val res = api.listMyPaymentQrs()
-                qrsByMethod = res.qrs.associateBy { it.method.uppercase() }
+                val updatedMap = res.qrs.associateBy { it.method.uppercase() }
+                qrsByMethod = updatedMap
                 cacheStore.saveMyPaymentQrs(res.qrs)
+                // Cache encrypted QR image bytes locally so they stay visible offline
+                for (qr in res.qrs) {
+                    val m = qr.method.uppercase()
+                    val bytes = cacheStore.ensureQrImageCached(api, "my_$m", qr.updatedAt, qr.qrUrl)
+                    if (bytes != null) {
+                        qrBytesByMethod = qrBytesByMethod + (m to bytes)
+                    }
+                }
+                // Remove stale cached images for platforms that no longer have a QR
+                for (spec in QR_PLATFORMS) {
+                    if (!updatedMap.containsKey(spec.id)) {
+                        cacheStore.removeQrImage("my_${spec.id}")
+                        qrBytesByMethod = qrBytesByMethod - spec.id
+                    }
+                }
             } catch (_: Exception) {
                 // Keep cached state if offline/transient error
             } finally {
@@ -141,7 +164,9 @@ fun MyPaymentQrsScreen(
                 val res = api.uploadMyPaymentQr(spec.id, compressed.bytes, compressed.mimeType)
                 val updatedMap = qrsByMethod + (spec.id to res.qr)
                 qrsByMethod = updatedMap
+                qrBytesByMethod = qrBytesByMethod + (spec.id to compressed.bytes)
                 cacheStore.saveMyPaymentQrs(updatedMap.values.toList())
+                cacheStore.saveQrImageBytes("my_${spec.id}", res.qr.updatedAt, compressed.bytes)
                 toast.show(
                     title = "${spec.label} QR saved!",
                     body = "Friends can now scan it during Settle Up.",
@@ -295,6 +320,8 @@ fun MyPaymentQrsScreen(
                 QR_PLATFORMS.forEach { spec ->
                     val qrDto: PaymentQrDto? = qrsByMethod[spec.id]
                     val resolvedUrl = remember(qrDto?.qrUrl) { api.resolveAssetUrl(qrDto?.qrUrl) }
+                    val cachedBytes = qrBytesByMethod[spec.id]
+                    val qrImageModel: Any? = cachedBytes ?: resolvedUrl
                     val isUploadingThis = uploadingMethod == spec.id
                     val isRemovingThis = removingMethod == spec.id
 
@@ -354,10 +381,10 @@ fun MyPaymentQrsScreen(
                                     )
                                 }
 
-                                if (!resolvedUrl.isNullOrBlank()) {
-                                    val thumbReq = remember(resolvedUrl) {
+                                if (qrImageModel != null) {
+                                    val thumbReq = remember(qrImageModel) {
                                         ImageRequest.Builder(context)
-                                            .data(resolvedUrl)
+                                            .data(qrImageModel)
                                             .crossfade(false)
                                             .build()
                                     }
@@ -368,7 +395,7 @@ fun MyPaymentQrsScreen(
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(Color.White)
                                             .border(1.dp, hk.border, RoundedCornerShape(12.dp))
-                                            .clickable { previewSpecAndUrl = spec to resolvedUrl }
+                                            .clickable { previewSpecAndModel = spec to qrImageModel }
                                             .padding(4.dp),
                                     ) {
                                         AsyncImage(
@@ -503,12 +530,12 @@ fun MyPaymentQrsScreen(
         )
     }
 
-    // Full-Screen White-Backed QR Viewer
-    val preview = previewSpecAndUrl
+    // Full-Screen White-Backed QR Viewer (works online & offline)
+    val preview = previewSpecAndModel
     if (preview != null) {
-        val (spec, url) = preview
+        val (spec, model) = preview
         Dialog(
-            onDismissRequest = { previewSpecAndUrl = null },
+            onDismissRequest = { previewSpecAndModel = null },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
             Surface(
@@ -548,7 +575,7 @@ fun MyPaymentQrsScreen(
                             .padding(14.dp),
                     ) {
                         AsyncImage(
-                            model = url,
+                            model = model,
                             contentDescription = "${spec.label} full QR",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
@@ -561,11 +588,11 @@ fun MyPaymentQrsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(hk.cardAlt)
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
                         horizontalArrangement = Arrangement.End,
                     ) {
                         Button(
-                            onClick = { previewSpecAndUrl = null },
+                            onClick = { previewSpecAndModel = null },
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = hk.crimson,
@@ -617,7 +644,9 @@ fun MyPaymentQrsScreen(
                                 api.deleteMyPaymentQr(methodId)
                                 val updatedMap = qrsByMethod - methodId
                                 qrsByMethod = updatedMap
+                                qrBytesByMethod = qrBytesByMethod - methodId
                                 cacheStore.saveMyPaymentQrs(updatedMap.values.toList())
+                                cacheStore.removeQrImage("my_$methodId")
                                 confirmRemoveSpec = null
                                 toast.show("${removingSpec.label} QR removed", kind = ToastKind.INFO)
                             } catch (e: Exception) {
