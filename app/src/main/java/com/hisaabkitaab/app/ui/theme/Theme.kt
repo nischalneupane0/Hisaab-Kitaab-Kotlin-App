@@ -150,6 +150,7 @@ val DarkHisaabColors = HisaabColors(
 
 val LocalHisaabColors = compositionLocalOf { LightHisaabColors }
 val LocalCalendarSystem = staticCompositionLocalOf { CalendarSystem.AD }
+val LocalIsOnline = compositionLocalOf { true }
 
 private fun buildM3ColorScheme(hk: HisaabColors, darkTheme: Boolean): ColorScheme =
     if (darkTheme) {

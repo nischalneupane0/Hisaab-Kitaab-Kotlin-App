@@ -5,6 +5,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.hisaabkitaab.app.core.network.NetworkMonitor
 import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.local.SessionStore
 import com.hisaabkitaab.app.data.remote.ApiClient
@@ -20,14 +21,16 @@ class HisaabKitaabApp : Application(), ImageLoaderFactory {
     val sessionStore: SessionStore by lazy { SessionStore(this) }
     val cacheStore: LocalCacheStore by lazy { LocalCacheStore(this) }
     val apiClient: ApiClient by lazy { ApiClient(this, sessionStore) }
+    val networkMonitor: NetworkMonitor by lazy { NetworkMonitor(this) }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         // Keep Application.onCreate() sub-millisecond: move SharedPreferences warm-up,
-        // notification channel setup, and OkHttp/TLS initialization off the main UI thread.
+        // connectivity observer, notification channel setup, and OkHttp/TLS initialization off main thread.
         appScope.launch {
+            networkMonitor.start()
             HisaabPushManager.ensureNotificationChannels(this@HisaabKitaabApp)
             sessionStore.warmUp()
             cacheStore.warmUp()

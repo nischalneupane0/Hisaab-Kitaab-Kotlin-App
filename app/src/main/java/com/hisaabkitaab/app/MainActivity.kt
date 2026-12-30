@@ -46,6 +46,7 @@ import com.hisaabkitaab.app.ui.join.JoinGroupScreen
 import com.hisaabkitaab.app.ui.qr.QrScannerScreen
 import com.hisaabkitaab.app.ui.theme.HisaabKitaabTheme
 import com.hisaabkitaab.app.ui.theme.LocalCalendarSystem
+import com.hisaabkitaab.app.ui.theme.LocalIsOnline
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -114,13 +115,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val isOnline by app.networkMonitor.isOnline.collectAsState()
+            val cachedNotifs = remember { cacheStore.getNotifications() }
             var currentUser by remember {
                 mutableStateOf<UserDto?>(
                     if (sessionStore.getAccessToken() != null) sessionStore.getCachedUser() else null
                 )
             }
-            var notifications by remember { mutableStateOf<List<NotificationDto>>(emptyList()) }
-            var unreadCount by remember { mutableIntStateOf(0) }
+            var notifications by remember { mutableStateOf(cachedNotifs?.notifications ?: emptyList()) }
+            var unreadCount by remember { mutableIntStateOf(cachedNotifs?.unreadCount ?: 0) }
 
             val navController = rememberNavController()
             val scope = rememberCoroutineScope()
@@ -154,19 +157,20 @@ class MainActivity : ComponentActivity() {
             }
 
             fun refreshNotifications() {
-                if (sessionStore.getAccessToken() == null) return
+                if (sessionStore.getAccessToken() == null || !isOnline) return
                 scope.launch {
                     runCatching {
                         val res = api.listNotifications()
                         notifications = res.notifications
                         unreadCount = res.unreadCount
+                        cacheStore.saveNotifications(res.notifications, res.unreadCount)
                     }
                 }
             }
 
-            // Silent staggered verification of stateless persistent JWT so frame 1 paints at full speed
-            LaunchedEffect(Unit) {
-                if (sessionStore.getAccessToken() != null) {
+            // Silent staggered verification of stateless persistent JWT (re-runs smoothly when coming back online)
+            LaunchedEffect(isOnline) {
+                if (isOnline && sessionStore.getAccessToken() != null) {
                     delay(250L)
                     try {
                         val res = api.me()
@@ -188,6 +192,7 @@ class MainActivity : ComponentActivity() {
 
             CompositionLocalProvider(
                 LocalCalendarSystem provides calendarSystem,
+                LocalIsOnline provides isOnline,
                 LocalToastController provides toastController,
             ) {
             HisaabKitaabTheme(darkTheme = isDark) {
@@ -280,18 +285,28 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onRefreshNotifications = { refreshNotifications() },
                                 onMarkNotificationRead = { id ->
-                                    scope.launch {
-                                        runCatching { api.markNotificationRead(id) }
-                                        notifications = notifications.map { if (it.id == id) it.copy(isRead = true) else it }
-                                        unreadCount = (unreadCount - 1).coerceAtLeast(0)
+                                    if (!isOnline) {
+                                        toastController.show("You're offline", "Reconnect to update notification status.", ToastKind.INFO)
+                                    } else {
+                                        scope.launch {
+                                            runCatching { api.markNotificationRead(id) }
+                                            notifications = notifications.map { if (it.id == id) it.copy(isRead = true) else it }
+                                            unreadCount = (unreadCount - 1).coerceAtLeast(0)
+                                            cacheStore.saveNotifications(notifications, unreadCount)
+                                        }
                                     }
                                 },
                                 onMarkAllNotificationsRead = {
-                                    scope.launch {
-                                        runCatching { api.markAllNotificationsRead() }
-                                        notifications = notifications.map { it.copy(isRead = true) }
-                                        unreadCount = 0
-                                        toastController.show("All caught up", "Notifications marked as read.", ToastKind.INFO)
+                                    if (!isOnline) {
+                                        toastController.show("You're offline", "Reconnect to mark notifications as read.", ToastKind.INFO)
+                                    } else {
+                                        scope.launch {
+                                            runCatching { api.markAllNotificationsRead() }
+                                            notifications = notifications.map { it.copy(isRead = true) }
+                                            unreadCount = 0
+                                            cacheStore.saveNotifications(notifications, 0)
+                                            toastController.show("All caught up", "Notifications marked as read.", ToastKind.INFO)
+                                        }
                                     }
                                 },
                                 onOpenGroup = { groupId, receiptId, tab, expenseId ->

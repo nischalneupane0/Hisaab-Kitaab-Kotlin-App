@@ -5,10 +5,14 @@ import com.hisaabkitaab.app.HisaabKitaabApp
 import com.hisaabkitaab.app.data.model.ExpenseDto
 import com.hisaabkitaab.app.data.model.GroupDetailResponse
 import com.hisaabkitaab.app.data.model.GroupSummaryDto
+import com.hisaabkitaab.app.data.model.NotificationDto
 import com.hisaabkitaab.app.data.model.SettlementDto
+import com.hisaabkitaab.app.data.remote.ApiClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -19,6 +23,13 @@ data class CachedGroupBundle(
     val detail: GroupDetailResponse,
     val expenses: List<ExpenseDto>,
     val settlements: List<SettlementDto>,
+    val cachedAtMs: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+data class CachedNotifications(
+    val notifications: List<NotificationDto>,
+    val unreadCount: Int,
     val cachedAtMs: Long = System.currentTimeMillis(),
 )
 
@@ -36,10 +47,13 @@ class LocalCacheStore(context: Context) {
 
     @Volatile
     private var memoryGroups: List<GroupSummaryDto>? = null
+    @Volatile
+    private var memoryNotifications: CachedNotifications? = null
     private val memoryBundles = ConcurrentHashMap<String, CachedGroupBundle>()
 
     fun warmUp() {
         getGroups()
+        getNotifications()
     }
 
     fun getGroups(): List<GroupSummaryDto>? {
@@ -84,14 +98,61 @@ class LocalCacheStore(context: Context) {
         }
     }
 
+    fun getNotifications(): CachedNotifications? {
+        memoryNotifications?.let { return it }
+        val raw = prefs.getString(KEY_NOTIFICATIONS, null) ?: return null
+        val parsed = runCatching {
+            json.decodeFromString(CachedNotifications.serializer(), raw)
+        }.getOrNull()
+        if (parsed != null) memoryNotifications = parsed
+        return parsed
+    }
+
+    fun saveNotifications(notifications: List<NotificationDto>, unreadCount: Int) {
+        val item = CachedNotifications(notifications, unreadCount)
+        memoryNotifications = item
+        ioScope.launch {
+            val encoded = runCatching {
+                json.encodeToString(CachedNotifications.serializer(), item)
+            }.getOrNull() ?: return@launch
+            prefs.edit().putString(KEY_NOTIFICATIONS, encoded).apply()
+        }
+    }
+
+    /**
+     * Quietly prefetches up to 6 active groups into the disk cache in the background while online
+     * so every group's expenses, balances, and receipts can be viewed smoothly offline.
+     */
+    fun prefetchGroupBundles(api: ApiClient, groupIds: List<String>) {
+        if (groupIds.isEmpty()) return
+        ioScope.launch {
+            val now = System.currentTimeMillis()
+            val freshThresholdMs = 10L * 60L * 1000L // skip groups cached < 10 min ago
+            for (gid in groupIds.take(6)) {
+                val existing = getGroupBundle(gid)
+                if (existing != null && (now - existing.cachedAtMs) < freshThresholdMs) continue
+                runCatching {
+                    coroutineScope {
+                        val d = async { api.getGroupDetail(gid) }
+                        val e = async { api.listExpenses(gid) }
+                        val s = async { api.listSettlements(gid) }
+                        saveGroupBundle(gid, CachedGroupBundle(d.await(), e.await().expenses, s.await().settlements))
+                    }
+                }
+            }
+        }
+    }
+
     fun clearAll() {
         memoryGroups = null
+        memoryNotifications = null
         memoryBundles.clear()
         prefs.edit().clear().apply()
     }
 
     companion object {
         private const val KEY_GROUPS = "groups_list"
+        private const val KEY_NOTIFICATIONS = "notifications_bundle"
         private const val KEY_GROUP_PREFIX = "group_bundle_"
     }
 }

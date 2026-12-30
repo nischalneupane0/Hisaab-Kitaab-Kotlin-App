@@ -71,6 +71,7 @@ import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.JetBrainsMonoFamily
 import com.hisaabkitaab.app.ui.theme.LocalCalendarSystem
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
+import com.hisaabkitaab.app.ui.theme.LocalIsOnline
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -92,11 +93,22 @@ fun GroupDetailScreen(
     onBack: () -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val isOnline = LocalIsOnline.current
     val calendarSystem = LocalCalendarSystem.current
     val toast = LocalToastController.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+
+    fun requireOnline(action: String): Boolean {
+        if (isOnline) return true
+        toast.show(
+            title = "Offline mode",
+            body = "Connect to the internet to $action.",
+            kind = ToastKind.INFO,
+        )
+        return false
+    }
 
     // Track foreground visibility of this exact group so OS push notifications are suppressed
     // ONLY while the user is actively looking at it (screen-off / backgrounded still receives push!)
@@ -167,6 +179,14 @@ fun GroupDetailScreen(
     }
 
     fun loadAll(isPullRefresh: Boolean = false) {
+        if (!isOnline) {
+            loading = false
+            refreshing = false
+            if (isPullRefresh) {
+                showMessage("Offline mode", "Showing saved data. Reconnect to sync.", ToastKind.INFO)
+            }
+            return
+        }
         scope.launch {
             if (isPullRefresh) refreshing = true
             try {
@@ -205,6 +225,7 @@ fun GroupDetailScreen(
     }
 
     fun scheduleDebouncedRefresh() {
+        if (!isOnline) return
         debounceJob?.cancel()
         debounceJob = scope.launch {
             delay(250)
@@ -212,8 +233,8 @@ fun GroupDetailScreen(
         }
     }
 
-    LaunchedEffect(groupId, focusNonce) {
-        loadAll()
+    LaunchedEffect(groupId, focusNonce, isOnline) {
+        if (isOnline) loadAll()
     }
 
     // Automatically open the exact expense detail when redirected from an expense push/notification
@@ -240,30 +261,35 @@ fun GroupDetailScreen(
         }
     }
 
-    DisposableEffect(groupId) {
-        val ws = GroupWebSocketClient(
-            api = api,
-            scope = scope,
-            groupId = groupId,
-            onStateChange = { wsState = it },
-            onEvent = { ev ->
-                if (ev.type == "NOTIFICATION") {
-                    val obj = runCatching { ev.payload?.jsonObject }.getOrNull()
-                    val nTitle = obj?.get("title")?.jsonPrimitive?.content
-                    val nBody = obj?.get("body")?.jsonPrimitive?.content
-                    if (!nTitle.isNullOrBlank()) {
-                        showMessage(nTitle, nBody, ToastKind.INFO)
+    DisposableEffect(groupId, isOnline) {
+        if (!isOnline) {
+            wsState = WsConnectionState.RECONNECTING
+            onDispose { debounceJob?.cancel() }
+        } else {
+            val ws = GroupWebSocketClient(
+                api = api,
+                scope = scope,
+                groupId = groupId,
+                onStateChange = { wsState = it },
+                onEvent = { ev ->
+                    if (ev.type == "NOTIFICATION") {
+                        val obj = runCatching { ev.payload?.jsonObject }.getOrNull()
+                        val nTitle = obj?.get("title")?.jsonPrimitive?.content
+                        val nBody = obj?.get("body")?.jsonPrimitive?.content
+                        if (!nTitle.isNullOrBlank()) {
+                            showMessage(nTitle, nBody, ToastKind.INFO)
+                        }
                     }
-                }
-                if (ev.type != "CONNECTED" && ev.type != "PONG") {
-                    scheduleDebouncedRefresh()
-                }
-            },
-        )
-        ws.start()
-        onDispose {
-            debounceJob?.cancel()
-            ws.close()
+                    if (ev.type != "CONNECTED" && ev.type != "PONG") {
+                        scheduleDebouncedRefresh()
+                    }
+                },
+            )
+            ws.start()
+            onDispose {
+                debounceJob?.cancel()
+                ws.close()
+            }
         }
     }
 
@@ -288,6 +314,7 @@ fun GroupDetailScreen(
     Scaffold(
         containerColor = hk.canvas,
         topBar = {
+            Column {
             Surface(
                 color = hk.cardAlt,
                 shadowElevation = 1.dp,
@@ -319,24 +346,26 @@ fun GroupDetailScreen(
                         )
                     }
 
+                    val liveConnected = isOnline && wsState == WsConnectionState.CONNECTED
                     Surface(
-                        color = if (wsState == WsConnectionState.CONNECTED) hk.settledSoft else hk.brassSoft,
+                        color = if (liveConnected) hk.settledSoft else hk.brassSoft,
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier
                             .padding(end = 8.dp)
                             .border(
                                 1.dp,
-                                (if (wsState == WsConnectionState.CONNECTED) hk.settled else hk.brass).copy(alpha = 0.35f),
+                                (if (liveConnected) hk.settled else hk.brass).copy(alpha = 0.35f),
                                 RoundedCornerShape(999.dp),
                             ),
                     ) {
                         Text(
-                            text = when (wsState) {
-                                WsConnectionState.CONNECTED -> "● Live Sync"
-                                WsConnectionState.CONNECTING -> "Syncing..."
-                                WsConnectionState.RECONNECTING -> "Reconnecting"
+                            text = when {
+                                !isOnline -> "● Offline"
+                                wsState == WsConnectionState.CONNECTED -> "● Live Sync"
+                                wsState == WsConnectionState.CONNECTING -> "Syncing..."
+                                else -> "Reconnecting"
                             },
-                            color = if (wsState == WsConnectionState.CONNECTED) hk.settledText else hk.brassText,
+                            color = if (liveConnected) hk.settledText else hk.brassText,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -344,24 +373,34 @@ fun GroupDetailScreen(
                     }
                 }
             }
+            OfflineModeBanner(isOnline = isOnline)
+            }
         },
         floatingActionButton = {
             if (detail != null) {
                 ExtendedFloatingActionButton(
                     onClick = {
-                        editingExpense = null
-                        expenseDialogOpen = true
+                        if (requireOnline("add a new expense")) {
+                            editingExpense = null
+                            expenseDialogOpen = true
+                        }
                     },
-                    containerColor = hk.crimson,
+                    containerColor = if (isOnline) hk.crimson else hk.inkMuted,
                     contentColor = Color.White,
                     shape = RoundedCornerShape(16.dp),
-                    icon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconButton)) },
+                    icon = {
+                        Icon(
+                            if (isOnline) Icons.Rounded.Add else Icons.Rounded.WifiOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(HisaabSizes.iconButton),
+                        )
+                    },
                     text = { Text("Add Expense", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
                 )
             }
         },
     ) { padding ->
-        if (loading && detail == null) {
+        if (loading && detail == null && isOnline) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = hk.crimson)
             }
@@ -375,8 +414,30 @@ fun GroupDetailScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(error ?: "Group not found", color = hk.crimsonText, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
+                if (!isOnline) {
+                    Icon(
+                        Icons.Rounded.WifiOff,
+                        contentDescription = null,
+                        tint = hk.brassText,
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Not cached for offline viewing yet",
+                        color = hk.inkPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Open this group once while connected to save its expenses and balances offline.",
+                        color = hk.inkSecondary,
+                        fontSize = 13.sp,
+                    )
+                } else {
+                    Text(error ?: "Group not found", color = hk.crimsonText, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(14.dp))
                 Button(onClick = onBack, colors = ButtonDefaults.buttonColors(containerColor = hk.crimson)) {
                     Text("Back", color = Color.White)
                 }
@@ -503,7 +564,11 @@ fun GroupDetailScreen(
                                     }
                                 }
                                 IconButton(
-                                    onClick = { settingsDialogOpen = true },
+                                    onClick = {
+                                        if (requireOnline("edit group settings or cover photo")) {
+                                            settingsDialogOpen = true
+                                        }
+                                    },
                                     modifier = Modifier.size(HisaabSizes.touchTarget),
                                 ) {
                                     Icon(
@@ -521,7 +586,11 @@ fun GroupDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 OutlinedButton(
-                                    onClick = { inviteDialogOpen = true },
+                                    onClick = {
+                                        if (requireOnline("invite friends")) {
+                                            inviteDialogOpen = true
+                                        }
+                                    },
                                     shape = RoundedCornerShape(12.dp),
                                     border = BorderStroke(1.dp, hk.border),
                                     colors = ButtonDefaults.outlinedButtonColors(
@@ -538,8 +607,10 @@ fun GroupDetailScreen(
                                 if (myBalance < 0L) {
                                     Button(
                                         onClick = {
-                                            settleOneGoFlag = false
-                                            settleDialogState = Triple(myMemberId, topCreditorId, -myBalance)
+                                            if (requireOnline("settle up")) {
+                                                settleOneGoFlag = false
+                                                settleDialogState = Triple(myMemberId, topCreditorId, -myBalance)
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
                                         shape = RoundedCornerShape(12.dp),
@@ -551,11 +622,13 @@ fun GroupDetailScreen(
                                 } else if (myBalance > 0L && topDebtor != null) {
                                     Button(
                                         onClick = {
-                                            settleOneGoFlag = false
-                                            val suggestedAmt = if (topDebtor.netBalance < 0L) {
-                                                kotlin.math.min(-topDebtor.netBalance, myBalance)
-                                            } else null
-                                            settleDialogState = Triple(topDebtor.id, myMemberId, suggestedAmt)
+                                            if (requireOnline("mark a payment received")) {
+                                                settleOneGoFlag = false
+                                                val suggestedAmt = if (topDebtor.netBalance < 0L) {
+                                                    kotlin.math.min(-topDebtor.netBalance, myBalance)
+                                                } else null
+                                                settleDialogState = Triple(topDebtor.id, myMemberId, suggestedAmt)
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
                                         shape = RoundedCornerShape(12.dp),
@@ -644,6 +717,7 @@ fun GroupDetailScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = {
+                                                if (!requireOnline("confirm a payment")) return@Button
                                                 scope.launch {
                                                     try {
                                                         val res = api.confirmSettlement(groupId, s.id)
@@ -667,6 +741,7 @@ fun GroupDetailScreen(
                                         }
                                         OutlinedButton(
                                             onClick = {
+                                                if (!requireOnline("dispute a settlement")) return@OutlinedButton
                                                 scope.launch {
                                                     try {
                                                         api.disputeSettlement(groupId, s.id)
@@ -943,6 +1018,7 @@ fun GroupDetailScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Button(
                                         onClick = {
+                                            if (!requireOnline("settle in One-Go")) return@Button
                                             val target = if (oneGoMode && oneGoPlan.collectorMemberId != null && oneGoPlan.collectorMemberId != myMemberId) {
                                                 oneGoPlan.collectorMemberId
                                             } else topCreditorId
@@ -1035,6 +1111,7 @@ fun GroupDetailScreen(
                                                 if (isReceiver && fromM?.userId != null) {
                                                     OutlinedButton(
                                                         onClick = {
+                                                            if (!requireOnline("send a reminder")) return@OutlinedButton
                                                             scope.launch {
                                                                 try {
                                                                     api.nudgeMember(groupId, t.fromMemberId, t.amount)
@@ -1060,6 +1137,7 @@ fun GroupDetailScreen(
                                                 if (isSender || isReceiver || isAdminShadow) {
                                                     Button(
                                                         onClick = {
+                                                            if (!requireOnline("record a settlement")) return@Button
                                                             settleOneGoFlag = oneGoMode
                                                             settleDialogState = Triple(t.fromMemberId, t.toMemberId, t.amount)
                                                         },
@@ -1266,8 +1344,10 @@ fun GroupDetailScreen(
                                                     if (canEdit) {
                                                         IconButton(
                                                             onClick = {
-                                                                editingExpense = exp
-                                                                expenseDialogOpen = true
+                                                                if (requireOnline("edit an expense")) {
+                                                                    editingExpense = exp
+                                                                    expenseDialogOpen = true
+                                                                }
                                                             },
                                                             modifier = Modifier.size(34.dp),
                                                         ) {
@@ -1276,7 +1356,11 @@ fun GroupDetailScreen(
                                                     }
                                                     if (canDelete) {
                                                         IconButton(
-                                                            onClick = { expenseToDelete = exp },
+                                                            onClick = {
+                                                                if (requireOnline("delete an expense")) {
+                                                                    expenseToDelete = exp
+                                                                }
+                                                            },
                                                             modifier = Modifier.size(34.dp),
                                                         ) {
                                                             Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = hk.crimsonText, modifier = Modifier.size(HisaabSizes.iconButton))
@@ -1951,13 +2035,17 @@ fun GroupDetailScreen(
                 canEdit = canEditSelected,
                 canDelete = canDeleteSelected,
                 onEdit = {
-                    selectedExpenseDetail = null
-                    editingExpense = inspectedExpense
-                    expenseDialogOpen = true
+                    if (requireOnline("edit an expense")) {
+                        selectedExpenseDetail = null
+                        editingExpense = inspectedExpense
+                        expenseDialogOpen = true
+                    }
                 },
                 onDelete = {
-                    selectedExpenseDetail = null
-                    expenseToDelete = inspectedExpense
+                    if (requireOnline("delete an expense")) {
+                        selectedExpenseDetail = null
+                        expenseToDelete = inspectedExpense
+                    }
                 },
                 onDismiss = { selectedExpenseDetail = null },
             )

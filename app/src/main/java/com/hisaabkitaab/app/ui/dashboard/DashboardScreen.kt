@@ -59,10 +59,12 @@ import com.hisaabkitaab.app.ui.components.AnimatedThemeIcon
 import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
 import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.MemberAvatar
+import com.hisaabkitaab.app.ui.components.OfflineModeBanner
 import com.hisaabkitaab.app.ui.components.ToastKind
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.JetBrainsMonoFamily
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
+import com.hisaabkitaab.app.ui.theme.LocalIsOnline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,9 +91,20 @@ fun DashboardScreen(
     onLogout: () -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val isOnline = LocalIsOnline.current
     val toast = LocalToastController.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+
+    fun requireOnline(action: String): Boolean {
+        if (isOnline) return true
+        toast.show(
+            title = "Offline mode",
+            body = "Connect to the internet to $action.",
+            kind = ToastKind.INFO,
+        )
+        return false
+    }
 
     val cachedGroups = remember { cacheStore.getGroups() }
     var groups by remember { mutableStateOf(cachedGroups ?: emptyList()) }
@@ -105,12 +118,22 @@ fun DashboardScreen(
     var signOutConfirmOpen by remember { mutableStateOf(false) }
 
     fun loadGroups(isPullRefresh: Boolean = false) {
+        if (!isOnline) {
+            loading = false
+            refreshing = false
+            if (isPullRefresh) {
+                toast.show("Offline mode", "Showing saved data. Reconnect to refresh.", ToastKind.INFO)
+            }
+            return
+        }
         scope.launch {
             if (isPullRefresh) refreshing = true
             try {
                 val res = api.listGroups()
                 groups = res.groups
                 cacheStore.saveGroups(res.groups)
+                // Quietly prefetch active groups into disk cache so they open cleanly offline
+                cacheStore.prefetchGroupBundles(api, res.groups.map { it.id })
                 error = null
             } catch (e: Exception) {
                 if (groups.isEmpty()) {
@@ -123,8 +146,8 @@ fun DashboardScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        loadGroups()
+    LaunchedEffect(isOnline) {
+        if (isOnline) loadGroups()
     }
 
     val primaryCurrency = remember(groups) { groups.firstOrNull()?.currencyCode ?: "NPR" }
@@ -217,7 +240,9 @@ fun DashboardScreen(
                         selected = false,
                         onClick = {
                             scope.launch { drawerState.close() }
-                            onOpenQrScanner()
+                            if (requireOnline("scan a group QR code")) {
+                                onOpenQrScanner()
+                            }
                         },
                         colors = NavigationDrawerItemDefaults.colors(
                             unselectedIconColor = hk.inkSecondary,
@@ -360,15 +385,26 @@ fun DashboardScreen(
         containerColor = hk.canvas,
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { createDialogOpen = true },
-                containerColor = hk.crimson,
+                onClick = {
+                    if (requireOnline("create a new group")) {
+                        createDialogOpen = true
+                    }
+                },
+                containerColor = if (isOnline) hk.crimson else hk.inkMuted,
                 contentColor = Color.White,
                 shape = RoundedCornerShape(16.dp),
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconButton)) },
+                icon = {
+                    Icon(
+                        if (isOnline) Icons.Rounded.Add else Icons.Rounded.WifiOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(HisaabSizes.iconButton),
+                    )
+                },
                 text = { Text("New Group", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
             )
         },
         topBar = {
+            Column {
             Surface(
                 color = hk.cardAlt,
                 shadowElevation = 1.dp,
@@ -457,6 +493,8 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
+            OfflineModeBanner(isOnline = isOnline)
             }
         },
     ) { padding ->
@@ -586,8 +624,10 @@ fun DashboardScreen(
                             onClick = {
                                 val cleaned = joinCodeInput.trim().replace(Regex("^.*/join/", RegexOption.IGNORE_CASE), "").uppercase()
                                 if (cleaned.isNotEmpty()) {
-                                    joinCodeInput = ""
-                                    onJoinCode(cleaned)
+                                    if (requireOnline("join a group")) {
+                                        joinCodeInput = ""
+                                        onJoinCode(cleaned)
+                                    }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -655,7 +695,11 @@ fun DashboardScreen(
                             )
                             Spacer(Modifier.height(14.dp))
                             Button(
-                                onClick = { createDialogOpen = true },
+                                onClick = {
+                                    if (requireOnline("create a new group")) {
+                                        createDialogOpen = true
+                                    }
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
