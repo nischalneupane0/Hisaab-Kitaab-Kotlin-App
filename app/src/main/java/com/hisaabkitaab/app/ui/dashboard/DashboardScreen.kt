@@ -47,6 +47,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hisaabkitaab.app.R
 import com.hisaabkitaab.app.core.date.CalendarSystem
+import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.CurrencyFormatter
 import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.model.GroupSummaryDto
@@ -724,11 +725,23 @@ fun DashboardScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 20.dp),
                     ) {
-                        items(notifications, key = { it.id }) { n ->
+                        items(notifications, key = { it.id }, contentType = { "notification_card" }) { n ->
+                            val actorName = remember(n.id, n.actorName, n.payload) {
+                                n.actorName?.takeIf { it.isNotBlank() }
+                                    ?: n.payload["actorName"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() }
+                            }
+                            val actorAvatar = remember(n.id, n.actorAvatarUrl, n.payload) {
+                                n.actorAvatarUrl?.takeIf { it.isNotBlank() }
+                                    ?: n.payload["actorAvatarUrl"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() }
+                            }
+                            val notifTime = remember(n.createdAt, calendarSystem) {
+                                NepaliDateConverter.formatDateTime(n.createdAt, calendarSystem)
+                            }
                             Surface(
                                 color = if (n.isRead) hk.card else hk.brassSoft,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
+                                    .animateItem()
                                     .fillMaxWidth()
                                     .border(1.dp, hk.border.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
                                     .clickable {
@@ -743,10 +756,50 @@ fun DashboardScreen(
                                         }
                                     },
                             ) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Text(n.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = hk.inkPrimary)
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(n.body, fontSize = 12.sp, color = hk.inkSecondary)
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    MemberAvatar(
+                                        name = actorName ?: n.title,
+                                        avatarUrl = actorAvatar,
+                                        size = 38.dp,
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = n.title,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = hk.inkPrimary,
+                                        )
+                                        Text(
+                                            text = buildAnnotatedString {
+                                                val name = actorName
+                                                val idx = if (!name.isNullOrBlank()) n.body.indexOf(name) else -1
+                                                if (idx >= 0 && name != null) {
+                                                    append(n.body.substring(0, idx))
+                                                    withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold, color = hk.inkPrimary)) {
+                                                        append(name)
+                                                    }
+                                                    append(n.body.substring(idx + name.length))
+                                                } else {
+                                                    append(n.body)
+                                                }
+                                            },
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp,
+                                            color = hk.inkSecondary,
+                                        )
+                                        Text(
+                                            text = notifTime,
+                                            fontSize = 11.sp,
+                                            color = hk.inkMuted,
+                                        )
+                                    }
                                 }
                             }
                         }

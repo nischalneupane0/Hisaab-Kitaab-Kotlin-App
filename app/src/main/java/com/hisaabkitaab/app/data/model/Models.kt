@@ -258,6 +258,8 @@ data class NotificationDto(
     val type: String,
     val title: String,
     val body: String,
+    val actorName: String? = null,
+    val actorAvatarUrl: String? = null,
     val payload: Map<String, JsonElement> = emptyMap(),
     val isRead: Boolean = false,
     val createdAt: String,
