@@ -141,6 +141,8 @@ fun DashboardScreen(
 
     val context = LocalContext.current
     var checkingUpdate by remember { mutableStateOf(false) }
+    var sharingApp by remember { mutableStateOf(false) }
+    var latestReleaseInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var updateDialogInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var didAutoCheckUpdate by remember { mutableStateOf(false) }
@@ -268,6 +270,7 @@ fun DashboardScreen(
                 when (val res = AppUpdateChecker.checkForUpdates(api.httpClient)) {
                     is UpdateCheckResult.Success -> {
                         val info = res.info
+                        latestReleaseInfo = info
                         if (info.isUpdateAvailable) {
                             availableUpdate = info
                             drawerState.close()
@@ -303,8 +306,59 @@ fun DashboardScreen(
             didAutoCheckUpdate = true
             delay(1500L)
             val res = AppUpdateChecker.checkForUpdates(api.httpClient)
-            if (res is UpdateCheckResult.Success && res.info.isUpdateAvailable) {
-                availableUpdate = res.info
+            if (res is UpdateCheckResult.Success) {
+                latestReleaseInfo = res.info
+                if (res.info.isUpdateAvailable) {
+                    availableUpdate = res.info
+                }
+            }
+        }
+    }
+
+    fun shareLatestApp() {
+        if (sharingApp) return
+        sharingApp = true
+        scope.launch {
+            try {
+                var info = latestReleaseInfo
+                if (info == null && isOnline) {
+                    val res = AppUpdateChecker.checkForUpdates(api.httpClient)
+                    if (res is UpdateCheckResult.Success) {
+                        info = res.info
+                        latestReleaseInfo = info
+                        if (info.isUpdateAvailable) {
+                            availableUpdate = info
+                        }
+                    }
+                }
+                val versionTag = info?.latestVersion?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+                val directApkUrl = info?.apkDownloadUrl
+                val releaseUrl = AppUpdateChecker.RELEASES_PAGE_URL
+                val shareText = buildString {
+                    append("Split group expenses & settle cleanly in one go with Hisaab Kitaab!\n\n")
+                    if (!directApkUrl.isNullOrBlank()) {
+                        append("Download latest Android app (v$versionTag):\n$directApkUrl\n\n")
+                        append("Latest release page:\n$releaseUrl\n\n")
+                    } else {
+                        append("Download latest Android app (v$versionTag):\n$releaseUrl\n\n")
+                    }
+                    append("Web app:\n${BuildConfig.WEB_APP_ORIGIN}")
+                }
+
+                drawerState.close()
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Hisaab Kitaab v$versionTag — Android App")
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                }
+                val chooser = Intent.createChooser(sendIntent, "Share Hisaab Kitaab").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            } catch (_: Exception) {
+                toast.show("Unable to share right now", "Please try again.", ToastKind.ERROR)
+            } finally {
+                sharingApp = false
             }
         }
     }
@@ -510,6 +564,49 @@ fun DashboardScreen(
                             onSelect = onSelectCalendar,
                         )
                     }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                    Spacer(Modifier.height(10.dp))
+
+                    // Share App Option (always shares the latest GitHub release)
+                    NavigationDrawerItem(
+                        icon = {
+                            if (sharingApp) {
+                                CircularProgressIndicator(
+                                    color = hk.crimsonText,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(HisaabSizes.iconNav),
+                                )
+                            }
+                        },
+                        label = {
+                            Column {
+                                Text(
+                                    text = if (sharingApp) "Preparing Share Link..." else "Share App",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "Share latest release (v${latestReleaseInfo?.latestVersion ?: BuildConfig.VERSION_NAME})",
+                                    fontSize = 11.sp,
+                                    color = hk.inkMuted,
+                                )
+                            }
+                        },
+                        selected = false,
+                        onClick = { shareLatestApp() },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedIconColor = hk.crimsonText,
+                            unselectedTextColor = hk.inkPrimary,
+                        ),
+                    )
                 }
 
                 // Bottom Actions Section (Check for Updates above the divider line, Sign Out below)

@@ -23,8 +23,8 @@ Native **Kotlin + Jetpack Compose** Android app for **Hisaab Kitaab**, built for
 <br />
 
 <p>
-  <a href="https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest/download/Hisaab-Kitaab-v1.1.9.apk">
-    <img src="https://img.shields.io/badge/Download%20Signed%20APK-v1.1.9%20(12.2%20MB)-0E7A55?style=for-the-badge&logo=android&logoColor=white" alt="Download Signed APK" height="44" />
+  <a href="https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest/download/Hisaab-Kitaab-v1.2.0.apk">
+    <img src="https://img.shields.io/badge/Download%20Signed%20APK-v1.2.0%20(12.2%20MB)-0E7A55?style=for-the-badge&logo=android&logoColor=white" alt="Download Signed APK" height="44" />
   </a>
   &nbsp;
   <a href="https://mero-hisaabkitaab.vercel.app">
@@ -43,9 +43,9 @@ Native **Kotlin + Jetpack Compose** Android app for **Hisaab Kitaab**, built for
 ## Quick Download & Install
 
 > [!TIP]
-> **Direct APK Download:** Tap **[Hisaab-Kitaab-v1.1.9.apk](https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest/download/Hisaab-Kitaab-v1.1.9.apk)** directly from your Android phone (Android 7.0 / API 24 or newer).
+> **Direct APK Download:** Tap **[Hisaab-Kitaab-v1.2.0.apk](https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest/download/Hisaab-Kitaab-v1.2.0.apk)** directly from your Android phone (Android 7.0 / API 24 or newer).
 
-1. Download **`Hisaab-Kitaab-v1.1.9.apk`** using the green button above (or from [GitHub Releases](https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest)).
+1. Download **`Hisaab-Kitaab-v1.2.0.apk`** using the green button above (or from [GitHub Releases](https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest)).
 2. Open the APK file and allow **Install unknown apps** for your browser or file manager if prompted.
 3. Sign in with Google and allow **Notifications** so group expenses, settlements, and reminders wake your phone even when the app is closed.
 
