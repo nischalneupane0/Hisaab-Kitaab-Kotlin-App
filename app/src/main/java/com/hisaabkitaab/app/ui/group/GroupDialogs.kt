@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.hisaabkitaab.app.BuildConfig
+import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.*
 import com.hisaabkitaab.app.data.model.*
@@ -52,7 +53,11 @@ import com.hisaabkitaab.app.ui.theme.JetBrainsMonoFamily
 import com.hisaabkitaab.app.ui.theme.LocalCalendarSystem
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddEditExpenseDialog(
     api: ApiClient,
@@ -65,10 +70,16 @@ fun AddEditExpenseDialog(
     onSaved: (wasEdit: Boolean) -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val calendarSystem = LocalCalendarSystem.current
     val scope = rememberCoroutineScope()
     val activeMembers = remember(members) { members.filter { it.status != "LEFT" } }
     val isEditing = editingExpense != null
     val currencySymbol = CurrencyFormatter.getMeta(currencyCode).symbol
+    val todayDate = remember { LocalDate.now() }
+    val yesterdayDate = remember(todayDate) { todayDate.minusDays(1) }
+    val initialExpenseDate = remember(editingExpense) {
+        editingExpense?.let { NepaliDateConverter.toLocalDate(it.expenseDate) } ?: todayDate
+    }
 
     var title by remember { mutableStateOf(editingExpense?.title ?: "") }
     var amountStr by remember {
@@ -76,6 +87,8 @@ fun AddEditExpenseDialog(
             editingExpense?.let { CurrencyFormatter.fromMinorUnits(it.totalAmount, currencyCode) } ?: ""
         )
     }
+    var selectedExpenseDate by remember { mutableStateOf(initialExpenseDate) }
+    var datePickerOpen by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf(editingExpense?.category ?: "food") }
     var notes by remember { mutableStateOf(editingExpense?.notes ?: "") }
     var splitType by remember {
@@ -193,6 +206,98 @@ fun AddEditExpenseDialog(
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
+                    }
+
+                    // Expense Date Selector (defaults to Today; quick Today/Yesterday pills + native calendar picker)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Expense Date", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkSecondary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(todayDate to "Today", yesterdayDate to "Yesterday").forEach { (d, lbl) ->
+                                    val active = selectedExpenseDate == d
+                                    Surface(
+                                        onClick = { selectedExpenseDate = d },
+                                        color = if (active) hk.crimson else hk.cardAlt,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.border(
+                                            1.dp,
+                                            if (active) hk.crimson else hk.border,
+                                            RoundedCornerShape(8.dp),
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = lbl,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (active) Color.White else hk.inkPrimary,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = { datePickerOpen = true },
+                            color = hk.cardAlt,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, hk.border, RoundedCornerShape(12.dp)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(hk.crimsonSoft),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarMonth,
+                                            contentDescription = null,
+                                            tint = hk.crimsonText,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = NepaliDateConverter.formatLocalDate(selectedExpenseDate, calendarSystem),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = hk.inkPrimary,
+                                        )
+                                        val secondaryCal = if (calendarSystem == CalendarSystem.BS) CalendarSystem.AD else CalendarSystem.BS
+                                        Text(
+                                            text = NepaliDateConverter.formatLocalDate(selectedExpenseDate, secondaryCal),
+                                            fontSize = 11.sp,
+                                            color = hk.inkMuted,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Pick date",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = hk.crimsonText,
+                                )
+                            }
+                        }
                     }
 
                     // Category Dropdown (full-width, no horizontal cutoff)
@@ -554,12 +659,21 @@ fun AddEditExpenseDialog(
                             error = null
                             scope.launch {
                                 try {
+                                    val computedExpenseDate = when {
+                                        editingExpense != null && selectedExpenseDate == initialExpenseDate ->
+                                            editingExpense.expenseDate
+                                        editingExpense == null && selectedExpenseDate == todayDate ->
+                                            null
+                                        else ->
+                                            NepaliDateConverter.localDateToIsoNoonNpt(selectedExpenseDate)
+                                    }
                                     val req = ApiClient.ExpenseWriteReq(
                                         title = title.trim(),
                                         notes = notes.trim(),
                                         category = category,
                                         totalAmount = totalMinor,
                                         splitType = splitType.name,
+                                        expenseDate = computedExpenseDate,
                                         payers = listOf(ExpensePayerDto(singlePayerId, totalMinor)),
                                         participants = okSplits.splits.map { s ->
                                             ApiClient.ParticipantWriteDto(
@@ -593,6 +707,35 @@ fun AddEditExpenseDialog(
                     }
                 }
             }
+        }
+    }
+
+    if (datePickerOpen) {
+        val initialMillis = remember(selectedExpenseDate) {
+            selectedExpenseDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { datePickerOpen = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { millis ->
+                            selectedExpenseDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                        }
+                        datePickerOpen = false
+                    },
+                ) {
+                    Text("Select", fontWeight = FontWeight.Bold, color = hk.crimsonText)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { datePickerOpen = false }) {
+                    Text("Cancel", color = hk.inkSecondary)
+                }
+            },
+        ) {
+            DatePicker(state = pickerState)
         }
     }
 }

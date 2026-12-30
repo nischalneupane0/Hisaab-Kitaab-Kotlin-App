@@ -235,6 +235,26 @@ object NepaliDateConverter {
         return anchorAdDate.plusDays(offset)
     }
 
+    fun toLocalDate(iso: String): LocalDate? {
+        val trimmed = iso.trim()
+        if (dateOnlyRegex.matches(trimmed)) {
+            return runCatching { LocalDate.parse(trimmed) }.getOrNull()
+        }
+        val instant = parseInstant(trimmed) ?: return null
+        return instant.atZone(nepalZone).toLocalDate()
+    }
+
+    fun formatLocalDate(date: LocalDate, calendar: CalendarSystem): String {
+        if (calendar == CalendarSystem.BS) {
+            val bs = adToBs(date)
+            if (bs != null) return "${bs.monthName} ${bs.day}, ${bs.year} BS"
+        }
+        return date.format(adDateFmt)
+    }
+
+    fun localDateToIsoNoonNpt(date: LocalDate): String =
+        date.atTime(12, 0).atOffset(ZoneOffset.ofHoursMinutes(5, 45)).toInstant().toString()
+
     fun formatDate(iso: String, calendar: CalendarSystem): String {
         val trimmed = iso.trim()
         if (dateOnlyRegex.matches(trimmed)) {

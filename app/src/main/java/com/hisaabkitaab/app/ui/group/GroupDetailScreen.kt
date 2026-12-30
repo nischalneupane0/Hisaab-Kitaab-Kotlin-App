@@ -1082,6 +1082,10 @@ fun GroupDetailScreen(
                             val formattedDate = remember(exp.expenseDate, calendarSystem) {
                                 NepaliDateConverter.formatDate(exp.expenseDate, calendarSystem)
                             }
+                            val loggedDate = remember(exp.createdAt, calendarSystem) {
+                                NepaliDateConverter.formatDate(exp.createdAt, calendarSystem)
+                            }
+                            val isBackdated = formattedDate != loggedDate
                             val splitTypeLabel = remember(exp.splitType) {
                                 when (exp.splitType.uppercase()) {
                                     "EQUAL" -> "Equal split"
@@ -1124,9 +1128,9 @@ fun GroupDetailScreen(
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
+                                            FlowRow(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
                                                 Surface(
                                                     color = if (hk.isDark) cat.darkBg else cat.lightBg,
@@ -1143,10 +1147,25 @@ fun GroupDetailScreen(
                                                 Text(
                                                     formattedDate,
                                                     fontSize = 11.sp,
-                                                    color = hk.inkMuted,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = hk.inkSecondary,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
+                                                if (isBackdated) {
+                                                    Surface(
+                                                        color = hk.brassSoft,
+                                                        shape = RoundedCornerShape(999.dp),
+                                                    ) {
+                                                        Text(
+                                                            "Logged $loggedDate",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = hk.brassText,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                        )
+                                                    }
+                                                }
                                             }
                                             if (exp.notes.isNotBlank()) {
                                                 Text(exp.notes, fontSize = 12.sp, color = hk.inkMuted)

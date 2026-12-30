@@ -277,6 +277,7 @@ class ApiClient(
         val category: String = "general",
         val totalAmount: Long,
         val splitType: String,
+        val expenseDate: String? = null,
         val payers: List<ExpensePayerDto>,
         val participants: List<ParticipantWriteDto>,
     )
