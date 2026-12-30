@@ -1,0 +1,389 @@
+package com.hisaabkitaab.app.data.remote
+
+import android.content.Context
+import com.hisaabkitaab.app.BuildConfig
+import com.hisaabkitaab.app.HisaabKitaabApp
+import com.hisaabkitaab.app.data.local.SessionStore
+import com.hisaabkitaab.app.data.model.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import okhttp3.Cache
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+class ApiException(
+    val statusCode: Int,
+    val code: String,
+    override val message: String,
+) : Exception(message)
+
+class ApiClient(
+    context: Context,
+    private val sessionStore: SessionStore,
+) {
+    private val appContext = context.applicationContext
+
+    val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cache(Cache(File(appContext.cacheDir, "http_cache"), 15L * 1024 * 1024))
+            .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .pingInterval(25, TimeUnit.SECONDS)
+            .build()
+    }
+
+    val json: Json get() = HisaabKitaabApp.sharedJson
+
+    private val baseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/')
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    fun resolveAssetUrl(pathOrUrl: String?): String? {
+        if (pathOrUrl.isNullOrBlank()) return null
+        if (pathOrUrl.startsWith("http://", ignoreCase = true) ||
+            pathOrUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            return pathOrUrl
+        }
+        val clean = if (pathOrUrl.startsWith("/")) pathOrUrl else "/$pathOrUrl"
+        return "$baseUrl$clean"
+    }
+
+    fun buildWebSocketUrl(groupId: String, ticket: String): String {
+        val wsBase = baseUrl
+            .replaceFirst("https://", "wss://")
+            .replaceFirst("http://", "ws://")
+        return "$wsBase/api/v1/groups/$groupId/ws?ticket=$ticket"
+    }
+
+    private suspend fun <T> execute(
+        method: String,
+        path: String,
+        serializer: KSerializer<T>,
+        body: RequestBody? = null,
+        idempotencyKey: String? = null,
+        requireToken: Boolean = true,
+    ): T = withContext(Dispatchers.IO) {
+        val reqBuilder = Request.Builder()
+            .url("$baseUrl/api/v1$path")
+            .method(method, body)
+
+        if (requireToken) {
+            sessionStore.getAccessToken()?.let { token ->
+                reqBuilder.header("Authorization", "Bearer $token")
+            }
+        }
+        if (idempotencyKey != null) {
+            reqBuilder.header("Idempotency-Key", idempotencyKey)
+        }
+
+        val response = httpClient.newCall(reqBuilder.build()).execute()
+        val raw = response.body?.string().orEmpty()
+        val envelope = runCatching {
+            json.decodeFromString(ApiEnvelope.serializer(serializer), raw)
+        }.getOrNull()
+
+        if (!response.isSuccessful) {
+            val err = envelope?.error
+            throw ApiException(
+                statusCode = response.code,
+                code = err?.code ?: "REQUEST_FAILED",
+                message = err?.message ?: "Request failed (${response.code})",
+            )
+        }
+
+        envelope?.data ?: throw ApiException(
+            statusCode = response.code,
+            code = "EMPTY_RESPONSE",
+            message = "Unexpected empty response from server",
+        )
+    }
+
+    private inline fun <reified B> jsonBody(payload: B): RequestBody =
+        json.encodeToString(payload).toRequestBody(jsonMediaType)
+
+    // --- Auth ---
+
+    suspend fun getAuthConfig(): AuthConfigResponse =
+        execute("GET", "/auth/config", AuthConfigResponse.serializer(), requireToken = false)
+
+    @Serializable
+    private data class GoogleLoginReq(val idToken: String? = null, val accessToken: String? = null)
+
+    suspend fun loginWithGoogle(idToken: String? = null, accessToken: String? = null): GoogleLoginResponse =
+        execute(
+            method = "POST",
+            path = "/auth/google",
+            serializer = GoogleLoginResponse.serializer(),
+            body = jsonBody(GoogleLoginReq(idToken = idToken, accessToken = accessToken)),
+            requireToken = false,
+        )
+
+    suspend fun logout() {
+        runCatching {
+            execute(
+                method = "POST",
+                path = "/auth/logout",
+                serializer = MapSerializer(String.serializer(), JsonElement.serializer()),
+                body = "{}".toRequestBody(jsonMediaType),
+            )
+        }
+    }
+
+    suspend fun me(): MeResponse =
+        execute("GET", "/auth/me", MeResponse.serializer())
+
+    @Serializable
+    private data class WsTicketReq(val groupId: String)
+
+    suspend fun getWsTicket(groupId: String): WsTicketResponse =
+        execute("POST", "/auth/ws-ticket", WsTicketResponse.serializer(), jsonBody(WsTicketReq(groupId)))
+
+    // --- Groups ---
+
+    suspend fun listGroups(): GroupListResponse =
+        execute("GET", "/groups", GroupListResponse.serializer())
+
+    @Serializable
+    private data class CreateGroupReq(
+        val name: String,
+        val description: String,
+        val currencyCode: String,
+        val autoConfirmSettlements: Boolean,
+    )
+
+    suspend fun createGroup(
+        name: String,
+        description: String,
+        currencyCode: String,
+        autoConfirmSettlements: Boolean,
+    ): CreateGroupResponse = execute(
+        "POST",
+        "/groups",
+        CreateGroupResponse.serializer(),
+        jsonBody(CreateGroupReq(name, description, currencyCode, autoConfirmSettlements)),
+    )
+
+    suspend fun getGroupDetail(groupId: String): GroupDetailResponse =
+        execute("GET", "/groups/$groupId", GroupDetailResponse.serializer())
+
+    @Serializable
+    private data class UpdateGroupReq(
+        val name: String? = null,
+        val description: String? = null,
+        val autoConfirmSettlements: Boolean? = null,
+    )
+
+    suspend fun updateGroup(
+        groupId: String,
+        name: String? = null,
+        description: String? = null,
+        autoConfirmSettlements: Boolean? = null,
+    ) {
+        execute(
+            "PATCH",
+            "/groups/$groupId",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+            jsonBody(UpdateGroupReq(name, description, autoConfirmSettlements)),
+        )
+    }
+
+    suspend fun uploadGroupCover(groupId: String, bytes: ByteArray, contentType: String = "image/jpeg"): CoverUploadResponse =
+        execute(
+            "PUT",
+            "/groups/$groupId/cover",
+            CoverUploadResponse.serializer(),
+            bytes.toRequestBody(contentType.toMediaType()),
+        )
+
+    suspend fun deleteGroupCover(groupId: String) {
+        execute(
+            "DELETE",
+            "/groups/$groupId/cover",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+        )
+    }
+
+    @Serializable
+    private data class AddMemberReq(val displayName: String, val email: String? = null)
+
+    suspend fun addMember(groupId: String, displayName: String, email: String?) {
+        execute(
+            "POST",
+            "/groups/$groupId/members",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+            jsonBody(AddMemberReq(displayName, email?.takeIf { it.isNotBlank() })),
+        )
+    }
+
+    suspend fun removeMember(groupId: String, memberId: String) {
+        execute(
+            "DELETE",
+            "/groups/$groupId/members/$memberId",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+        )
+    }
+
+    // --- Invites ---
+
+    @Serializable
+    private data class CreateInviteReq(val revokePrevious: Boolean = true)
+
+    suspend fun resetInvite(groupId: String): InviteCreateResponse =
+        execute(
+            "POST",
+            "/groups/$groupId/invites",
+            InviteCreateResponse.serializer(),
+            jsonBody(CreateInviteReq(true)),
+        )
+
+    suspend fun previewInvite(code: String): InvitePreviewResponse =
+        execute("GET", "/invites/${code.trim().uppercase()}", InvitePreviewResponse.serializer(), requireToken = true)
+
+    @Serializable
+    private data class JoinInviteReq(val claimShadowMemberId: String? = null)
+
+    suspend fun joinInvite(code: String, claimShadowMemberId: String? = null): JoinInviteResponse =
+        execute(
+            "POST",
+            "/invites/${code.trim().uppercase()}/join",
+            JoinInviteResponse.serializer(),
+            jsonBody(JoinInviteReq(claimShadowMemberId)),
+        )
+
+    // --- Expenses ---
+
+    suspend fun listExpenses(groupId: String): ExpenseListResponse =
+        execute("GET", "/groups/$groupId/expenses?limit=50", ExpenseListResponse.serializer())
+
+    @Serializable
+    data class ExpenseWriteReq(
+        val title: String,
+        val notes: String = "",
+        val category: String = "general",
+        val totalAmount: Long,
+        val splitType: String,
+        val payers: List<ExpensePayerDto>,
+        val participants: List<ParticipantWriteDto>,
+    )
+
+    @Serializable
+    data class ParticipantWriteDto(
+        val memberId: String,
+        val value: Double? = null,
+    )
+
+    suspend fun createExpense(groupId: String, req: ExpenseWriteReq): ExpenseWriteResponse =
+        execute(
+            "POST",
+            "/groups/$groupId/expenses",
+            ExpenseWriteResponse.serializer(),
+            jsonBody(req),
+            idempotencyKey = UUID.randomUUID().toString(),
+        )
+
+    suspend fun updateExpense(groupId: String, expenseId: String, req: ExpenseWriteReq): ExpenseWriteResponse =
+        execute(
+            "PUT",
+            "/groups/$groupId/expenses/$expenseId",
+            ExpenseWriteResponse.serializer(),
+            jsonBody(req),
+        )
+
+    suspend fun deleteExpense(groupId: String, expenseId: String) {
+        execute(
+            "DELETE",
+            "/groups/$groupId/expenses/$expenseId",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+        )
+    }
+
+    // --- Settlements ---
+
+    suspend fun listSettlements(groupId: String): SettlementListResponse =
+        execute("GET", "/groups/$groupId/settlements", SettlementListResponse.serializer())
+
+    @Serializable
+    data class SettlementWriteReq(
+        val fromMemberId: String,
+        val toMemberId: String,
+        val amount: Long,
+        val paymentMethod: String,
+        val note: String = "",
+    )
+
+    suspend fun createSettlement(groupId: String, req: SettlementWriteReq): SettlementWriteResponse =
+        execute(
+            "POST",
+            "/groups/$groupId/settlements",
+            SettlementWriteResponse.serializer(),
+            jsonBody(req),
+            idempotencyKey = UUID.randomUUID().toString(),
+        )
+
+    suspend fun confirmSettlement(groupId: String, settlementId: String): ConfirmSettlementResponse =
+        execute(
+            "POST",
+            "/groups/$groupId/settlements/$settlementId/confirm",
+            ConfirmSettlementResponse.serializer(),
+            "{}".toRequestBody(jsonMediaType),
+        )
+
+    suspend fun disputeSettlement(groupId: String, settlementId: String) {
+        execute(
+            "POST",
+            "/groups/$groupId/settlements/$settlementId/dispute",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+            "{}".toRequestBody(jsonMediaType),
+        )
+    }
+
+    @Serializable
+    private data class NudgeReq(val toMemberId: String, val amount: Long)
+
+    suspend fun nudgeMember(groupId: String, toMemberId: String, amount: Long) {
+        execute(
+            "POST",
+            "/groups/$groupId/nudge",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+            jsonBody(NudgeReq(toMemberId, amount)),
+        )
+    }
+
+    // --- Notifications ---
+
+    suspend fun listNotifications(): NotificationListResponse =
+        execute("GET", "/notifications", NotificationListResponse.serializer())
+
+    suspend fun markNotificationRead(id: String) {
+        execute(
+            "POST",
+            "/notifications/$id/read",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+            "{}".toRequestBody(jsonMediaType),
+        )
+    }
+
+    suspend fun markAllNotificationsRead() {
+        execute(
+            "POST",
+            "/notifications/read-all",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+            "{}".toRequestBody(jsonMediaType),
+        )
+    }
+}

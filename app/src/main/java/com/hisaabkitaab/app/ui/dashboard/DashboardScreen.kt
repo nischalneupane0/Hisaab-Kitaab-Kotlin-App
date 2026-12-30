@@ -1,0 +1,1144 @@
+package com.hisaabkitaab.app.ui.dashboard
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.hisaabkitaab.app.R
+import com.hisaabkitaab.app.core.date.CalendarSystem
+import com.hisaabkitaab.app.core.math.CurrencyFormatter
+import com.hisaabkitaab.app.data.local.LocalCacheStore
+import com.hisaabkitaab.app.data.model.GroupSummaryDto
+import com.hisaabkitaab.app.data.model.NotificationDto
+import com.hisaabkitaab.app.data.model.UserDto
+import com.hisaabkitaab.app.data.remote.ApiClient
+import com.hisaabkitaab.app.ui.components.AnimatedThemeIcon
+import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
+import com.hisaabkitaab.app.ui.components.MemberAvatar
+import com.hisaabkitaab.app.ui.theme.HisaabSizes
+import com.hisaabkitaab.app.ui.theme.JetBrainsMonoFamily
+import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DashboardScreen(
+    api: ApiClient,
+    cacheStore: LocalCacheStore,
+    user: UserDto,
+    isDark: Boolean,
+    notifications: List<NotificationDto>,
+    unreadCount: Int,
+    onToggleTheme: () -> Unit,
+    calendarSystem: CalendarSystem,
+    onSelectCalendar: (CalendarSystem) -> Unit,
+    onRefreshNotifications: () -> Unit,
+    onMarkNotificationRead: (String) -> Unit,
+    onMarkAllNotificationsRead: () -> Unit,
+    onOpenGroup: (groupId: String, receiptId: String?) -> Unit,
+    onOpenQrScanner: () -> Unit,
+    onJoinCode: (String) -> Unit,
+    onLogout: () -> Unit,
+) {
+    val hk = LocalHisaabColors.current
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+
+    val cachedGroups = remember { cacheStore.getGroups() }
+    var groups by remember { mutableStateOf(cachedGroups ?: emptyList()) }
+    var loading by remember { mutableStateOf(cachedGroups == null) }
+    var refreshing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var joinCodeInput by remember { mutableStateOf("") }
+
+    var createDialogOpen by remember { mutableStateOf(false) }
+    var notifSheetOpen by remember { mutableStateOf(false) }
+    var signOutConfirmOpen by remember { mutableStateOf(false) }
+
+    fun loadGroups(isPullRefresh: Boolean = false) {
+        scope.launch {
+            if (isPullRefresh) refreshing = true
+            try {
+                val res = api.listGroups()
+                groups = res.groups
+                cacheStore.saveGroups(res.groups)
+                error = null
+            } catch (e: Exception) {
+                if (groups.isEmpty()) {
+                    error = e.message ?: "Failed to load groups"
+                }
+            } finally {
+                loading = false
+                refreshing = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        loadGroups()
+        onRefreshNotifications()
+    }
+
+    val primaryCurrency = groups.firstOrNull()?.currencyCode ?: "NPR"
+    val totalOwed = groups.filter { it.currencyCode == primaryCurrency && it.myNetBalance > 0 }
+        .sumOf { it.myNetBalance }
+    val totalOwe = groups.filter { it.currencyCode == primaryCurrency && it.myNetBalance < 0 }
+        .sumOf { -it.myNetBalance }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = hk.card,
+                drawerContentColor = hk.inkPrimary,
+                modifier = Modifier.width(304.dp),
+            ) {
+                // Crimson Profile Header inside Drawer
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF981926), Color(0xFF6D101A), Color(0xFF3D070E))
+                            )
+                        )
+                        .statusBarsPadding()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MemberAvatar(
+                            name = user.name,
+                            avatarUrl = user.avatarUrl,
+                            size = HisaabSizes.avatarLarge,
+                            ringColor = Color(0xFFF6D277),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = user.name,
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = user.email,
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
+                        label = { Text("My Groups", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+                        badge = {
+                            if (groups.isNotEmpty()) {
+                                Text("${groups.size}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        },
+                        selected = true,
+                        onClick = { scope.launch { drawerState.close() } },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = hk.crimsonSoft,
+                            selectedIconColor = hk.crimsonText,
+                            selectedTextColor = hk.crimsonText,
+                            selectedBadgeColor = hk.crimsonText,
+                        ),
+                    )
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
+                        label = { Text("Scan Invite QR", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenQrScanner()
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedIconColor = hk.inkSecondary,
+                            unselectedTextColor = hk.inkPrimary,
+                        ),
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                    Spacer(Modifier.height(8.dp))
+
+                    // Animated Light/Dark Appearance Toggle Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onToggleTheme() }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            AnimatedThemeIcon(
+                                isDark = isDark,
+                                size = HisaabSizes.iconNav,
+                                sunColor = Color(0xFFD97706),
+                                moonColor = Color(0xFFF6D277),
+                            )
+                            Text(
+                                text = if (isDark) "Dark Mode" else "Light Mode",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = hk.inkPrimary,
+                            )
+                        }
+                        AnimatedThemeSwitch(
+                            isDark = isDark,
+                            onToggle = onToggleTheme,
+                        )
+                    }
+
+                    // Clean AD / BS Date Calendar Toggle Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = hk.settledText,
+                                modifier = Modifier.size(HisaabSizes.iconNav),
+                            )
+                            Text("Date Calendar", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = hk.inkPrimary)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(hk.cardAlt)
+                                .border(1.dp, hk.border, RoundedCornerShape(10.dp))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            listOf(CalendarSystem.AD to "AD", CalendarSystem.BS to "BS").forEach { (sys, lbl) ->
+                                val selected = calendarSystem == sys
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(
+                                            if (selected) {
+                                                if (sys == CalendarSystem.BS) hk.settled else hk.crimson
+                                            } else Color.Transparent
+                                        )
+                                        .clickable { onSelectCalendar(sys) }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = lbl,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) Color.White else hk.inkPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Sign Out Section
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
+                        label = { Text("Sign Out", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            signOutConfirmOpen = true
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedIconColor = hk.crimsonText,
+                            unselectedTextColor = hk.crimsonText,
+                        ),
+                    )
+                    Text(
+                        text = "Hisaab Kitaab v1.0.0",
+                        fontSize = 11.sp,
+                        color = hk.inkMuted,
+                        modifier = Modifier.padding(start = 16.dp, bottom = 4.dp),
+                    )
+                }
+            }
+        },
+    ) {
+    Scaffold(
+        containerColor = hk.canvas,
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { createDialogOpen = true },
+                containerColor = hk.crimson,
+                contentColor = Color.White,
+                shape = RoundedCornerShape(16.dp),
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconButton)) },
+                text = { Text("New Group", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+            )
+        },
+        topBar = {
+            Surface(
+                color = hk.cardAlt,
+                shadowElevation = 1.dp,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        IconButton(
+                            onClick = { scope.launch { drawerState.open() } },
+                            modifier = Modifier.size(HisaabSizes.touchTarget),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Menu,
+                                contentDescription = "Open menu",
+                                tint = hk.inkPrimary,
+                                modifier = Modifier.size(HisaabSizes.iconNav),
+                            )
+                        }
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_hisaab_logo),
+                                contentDescription = "Hisaab Kitaab",
+                                tint = Color.Unspecified,
+                                modifier = Modifier.fillMaxSize().padding(2.dp),
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Hisaab ", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = hk.crimsonText)
+                            Text("Kitaab", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = hk.settledText)
+                        }
+                    }
+
+                    // Clean uncluttered top-right: Notifications Bell with cutout-ring badge
+                    IconButton(
+                        onClick = {
+                            notifSheetOpen = true
+                            onRefreshNotifications()
+                        },
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(HisaabSizes.touchTarget),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Notifications,
+                                contentDescription = "Notifications",
+                                tint = hk.inkPrimary,
+                                modifier = Modifier.size(HisaabSizes.iconNav),
+                            )
+                            if (unreadCount > 0) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 6.dp, y = (-5).dp)
+                                        .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                                        .clip(CircleShape)
+                                        .background(hk.cardAlt)
+                                        .padding(1.5.dp)
+                                        .clip(CircleShape)
+                                        .background(hk.crimson)
+                                        .padding(horizontal = 4.dp),
+                                ) {
+                                    Text(
+                                        text = if (unreadCount > 9) "9+" else "$unreadCount",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        lineHeight = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                loadGroups(isPullRefresh = true)
+                onRefreshNotifications()
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // High-Contrast Crimson Snapshot Hero Banner
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF981926), Color(0xFF6D101A), Color(0xFF3D070E))
+                            )
+                        )
+                        .border(1.dp, Color(0xFFF6D277).copy(alpha = 0.4f), RoundedCornerShape(24.dp))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        text = "OVERALL SNAPSHOT ($primaryCurrency)",
+                        color = Color(0xFFF6D277),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.Start,
+                        ) {
+                            Text("You are owed", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(3.dp))
+                            StyledAmountText(
+                                minor = totalOwed,
+                                currencyCode = primaryCurrency,
+                                color = Color(0xFF6EE7B7),
+                                wholeSizeSp = 24f,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp)
+                                .width(1.dp)
+                                .height(42.dp)
+                                .background(Color.White.copy(alpha = 0.22f)),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.End,
+                        ) {
+                            Text("You owe", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(3.dp))
+                            StyledAmountText(
+                                minor = totalOwe,
+                                currencyCode = primaryCurrency,
+                                color = if (totalOwe > 0L) Color(0xFFFDA4AF) else Color.White,
+                                wholeSizeSp = 24f,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
+
+                    // Quick Join by Invite Code or QR Scan (single clean row — New Group lives in the FAB!)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedTextField(
+                            value = joinCodeInput,
+                            onValueChange = { joinCodeInput = it },
+                            placeholder = { Text("Invite code e.g. K7M9P2", fontSize = 13.sp, maxLines = 1) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = hk.card,
+                                unfocusedContainerColor = hk.card,
+                                focusedTextColor = hk.inkPrimary,
+                                unfocusedTextColor = hk.inkPrimary,
+                                focusedPlaceholderColor = hk.inkMuted,
+                                unfocusedPlaceholderColor = hk.inkMuted,
+                                cursorColor = hk.brass,
+                                focusedBorderColor = Color(0xFFF6D277),
+                                unfocusedBorderColor = Color(0xFFF6D277).copy(alpha = 0.65f),
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            onClick = onOpenQrScanner,
+                            color = Color(0xFFFFF8EC),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(52.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.QrCodeScanner,
+                                    contentDescription = "Scan QR",
+                                    tint = Color(0xFFB3202E),
+                                    modifier = Modifier.size(HisaabSizes.iconNav),
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val cleaned = joinCodeInput.trim().replace(Regex("^.*/join/", RegexOption.IGNORE_CASE), "").uppercase()
+                                if (cleaned.isNotEmpty()) {
+                                    joinCodeInput = ""
+                                    onJoinCode(cleaned)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFE8B546),
+                                contentColor = Color(0xFF210C05),
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            modifier = Modifier.height(52.dp),
+                        ) {
+                            Text("Join", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+
+            // Section Header
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Your Groups", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = hk.inkPrimary)
+                    Text(
+                        text = if (loading) "Loading..." else "${groups.size} active",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = hk.inkMuted,
+                    )
+                }
+            }
+
+            if (error != null) {
+                item {
+                    Surface(
+                        color = hk.crimsonSoft,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(error!!, color = hk.crimsonText, fontSize = 13.sp, modifier = Modifier.padding(14.dp))
+                    }
+                }
+            }
+
+            if (!loading && groups.isEmpty()) {
+                item {
+                    Surface(
+                        color = hk.card,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, hk.border, RoundedCornerShape(20.dp)),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(28.dp),
+                        ) {
+                            Text("No friend groups yet", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = hk.inkPrimary)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Create a group for your next trip, dinner, or flatmates, or enter an invite code above.",
+                                fontSize = 13.sp,
+                                color = hk.inkSecondary,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Button(
+                                onClick = { createDialogOpen = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("Create Your First Group", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(groups, key = { it.id }) { g ->
+                GroupCard(
+                    group = g,
+                    coverUrl = api.resolveAssetUrl(g.coverUrl),
+                    onClick = { onOpenGroup(g.id, null) },
+                )
+            }
+        }
+        }
+    }
+    }
+
+    if (createDialogOpen) {
+        CreateGroupDialog(
+            api = api,
+            onDismiss = { createDialogOpen = false },
+            onCreated = { groupId ->
+                createDialogOpen = false
+                loadGroups()
+                onOpenGroup(groupId, null)
+            },
+        )
+    }
+
+    if (notifSheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { notifSheetOpen = false },
+            containerColor = hk.card,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .navigationBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Notifications", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = hk.inkPrimary)
+                    if (unreadCount > 0) {
+                        TextButton(onClick = onMarkAllNotificationsRead) {
+                            Text("Mark all read", color = hk.settledText, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                if (notifications.isEmpty()) {
+                    Text(
+                        "No notifications yet. You're all caught up!",
+                        color = hk.inkMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 28.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 20.dp),
+                    ) {
+                        items(notifications, key = { it.id }) { n ->
+                            Surface(
+                                color = if (n.isRead) hk.card else hk.brassSoft,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, hk.border.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        if (!n.isRead) onMarkNotificationRead(n.id)
+                                        notifSheetOpen = false
+                                        val gId = n.groupId
+                                        if (!gId.isNullOrBlank()) {
+                                            val receiptId = if (n.type == "SETTLEMENT_CONFIRMED") {
+                                                n.payload["settlementId"]?.toString()?.trim('"')
+                                            } else null
+                                            onOpenGroup(gId, receiptId)
+                                        }
+                                    },
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(n.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = hk.inkPrimary)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(n.body, fontSize = 12.sp, color = hk.inkSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (signOutConfirmOpen) {
+        AlertDialog(
+            onDismissRequest = { signOutConfirmOpen = false },
+            containerColor = hk.card,
+            title = { Text("Sign out?", fontWeight = FontWeight.Bold, color = hk.inkPrimary) },
+            text = {
+                Text(
+                    "Sign out of ${user.email} on this device? Your groups and balances stay saved and other devices remain signed in.",
+                    color = hk.inkSecondary,
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        signOutConfirmOpen = false
+                        onLogout()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                ) {
+                    Text("Sign Out", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { signOutConfirmOpen = false }) {
+                    Text("Cancel", color = hk.inkSecondary)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun StyledAmountText(
+    minor: Long,
+    currencyCode: String,
+    color: Color,
+    wholeSizeSp: Float,
+) {
+    val parts = remember(minor, currencyCode) {
+        CurrencyFormatter.formatParts(minor, currencyCode)
+    }
+    Text(
+        text = buildAnnotatedString {
+            if (parts.sign.isNotEmpty()) {
+                withStyle(SpanStyle(fontSize = wholeSizeSp.sp, fontWeight = FontWeight.ExtraBold, color = color)) {
+                    append(parts.sign)
+                }
+            }
+            withStyle(
+                SpanStyle(
+                    fontSize = (wholeSizeSp * 0.62f).sp,
+                    fontWeight = FontWeight.Bold,
+                    color = color.copy(alpha = 0.85f),
+                )
+            ) {
+                append("${parts.symbol} ")
+            }
+            withStyle(
+                SpanStyle(
+                    fontSize = wholeSizeSp.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = color,
+                    fontFeatureSettings = "tnum",
+                )
+            ) {
+                append(parts.whole)
+            }
+            if (parts.fraction.isNotEmpty()) {
+                withStyle(
+                    SpanStyle(
+                        fontSize = (wholeSizeSp * 0.68f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = color.copy(alpha = 0.82f),
+                        fontFeatureSettings = "tnum",
+                    )
+                ) {
+                    append(parts.fraction)
+                }
+            }
+        },
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun GroupCard(
+    group: GroupSummaryDto,
+    coverUrl: String?,
+    onClick: () -> Unit,
+) {
+    val hk = LocalHisaabColors.current
+    val settled = group.myNetBalance == 0L
+    val positive = group.myNetBalance > 0L
+
+    Surface(
+        color = hk.card,
+        shape = RoundedCornerShape(20.dp),
+        shadowElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, hk.border, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Column {
+            if (!coverUrl.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(112.dp)
+                        .background(hk.cardAlt),
+                ) {
+                    AsyncImage(
+                        model = coverUrl,
+                        contentDescription = "${group.name} cover",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.45f))
+                                )
+                            )
+                    )
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                    ) {
+                        Text(
+                            text = group.currencyCode,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+
+            Column(Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = group.name,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp,
+                            color = hk.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (group.description.isNotBlank()) {
+                            Text(
+                                text = group.description,
+                                fontSize = 12.sp,
+                                color = hk.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (coverUrl.isNullOrBlank()) {
+                        Surface(
+                            color = hk.cardAlt,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.border(1.dp, hk.border, RoundedCornerShape(999.dp)),
+                        ) {
+                            Text(
+                                text = group.currencyCode,
+                                color = hk.crimsonText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Column {
+                        Text(
+                            text = when {
+                                settled -> "STATUS"
+                                positive -> "YOU ARE OWED"
+                                else -> "YOU OWE"
+                            },
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = hk.inkMuted,
+                        )
+                        if (settled) {
+                            Text(
+                                text = "All settled",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = hk.inkMuted,
+                            )
+                        } else {
+                            StyledAmountText(
+                                minor = kotlin.math.abs(group.myNetBalance),
+                                currencyCode = group.currencyCode,
+                                color = if (positive) hk.settledText else hk.crimsonText,
+                                wholeSizeSp = 20f,
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (group.pendingSettlementsCount > 0) {
+                            Surface(color = hk.brassSoft, shape = RoundedCornerShape(999.dp)) {
+                                Text(
+                                    "${group.pendingSettlementsCount} pending",
+                                    color = hk.brassText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Group, null, tint = hk.inkMuted, modifier = Modifier.size(HisaabSizes.iconInline))
+                            Spacer(Modifier.width(4.dp))
+                            Text("${group.memberCount}", fontSize = 12.sp, color = hk.inkMuted, fontWeight = FontWeight.SemiBold)
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = hk.crimsonText, modifier = Modifier.size(HisaabSizes.iconInline))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateGroupDialog(
+    api: ApiClient,
+    onDismiss: () -> Unit,
+    onCreated: (String) -> Unit,
+) {
+    val hk = LocalHisaabColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var name by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var currencyCode by remember { mutableStateOf("NPR") }
+    var autoConfirm by remember { mutableStateOf(false) }
+    var coverUri by remember { mutableStateOf<Uri?>(null) }
+    var submitting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) coverUri = uri }
+
+    AlertDialog(
+        onDismissRequest = { if (!submitting) onDismiss() },
+        containerColor = hk.card,
+        title = { Text("Create a Friend Group", fontWeight = FontWeight.Bold, color = hk.inkPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (error != null) {
+                    Text(error!!, color = hk.crimsonText, fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Image, null, tint = hk.crimsonText, modifier = Modifier.size(HisaabSizes.iconButton))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (coverUri != null) "Cover Photo Selected (Tap to Change)" else "Add Cover Photo (Optional)",
+                        color = hk.inkPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Group Name") },
+                    placeholder = { Text("e.g. Pokhara Road Trip") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("NPR", "INR", "USD", "EUR").forEach { code ->
+                        FilterChip(
+                            selected = currencyCode == code,
+                            onClick = { currencyCode = code },
+                            label = { Text(code, fontSize = 12.sp) },
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Checkbox(checked = autoConfirm, onCheckedChange = { autoConfirm = it })
+                    Text(
+                        "Auto-confirm settlements",
+                        fontSize = 13.sp,
+                        color = hk.inkPrimary,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !submitting && name.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                onClick = {
+                    submitting = true
+                    error = null
+                    scope.launch {
+                        try {
+                            val res = api.createGroup(
+                                name = name.trim(),
+                                description = description.trim(),
+                                currencyCode = currencyCode,
+                                autoConfirmSettlements = autoConfirm,
+                            )
+                            val uri = coverUri
+                            if (uri != null) {
+                                runCatching {
+                                    val bytes = compressCoverUri(context, uri)
+                                    if (bytes != null) api.uploadGroupCover(res.group.id, bytes, "image/jpeg")
+                                }
+                            }
+                            onCreated(res.group.id)
+                        } catch (e: Exception) {
+                            error = e.message ?: "Failed to create group"
+                        } finally {
+                            submitting = false
+                        }
+                    }
+                },
+            ) {
+                Text(if (submitting) "Creating..." else "Create Group", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !submitting, onClick = onDismiss) {
+                Text("Cancel", color = hk.inkSecondary)
+            }
+        },
+    )
+}
+
+suspend fun compressCoverUri(context: android.content.Context, uri: Uri): ByteArray? =
+    withContext(Dispatchers.IO) {
+        val stream = context.contentResolver.openInputStream(uri) ?: return@withContext null
+        val src = stream.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
+        val targetW = 1200
+        val targetH = 450
+        val targetAspect = targetW.toFloat() / targetH.toFloat()
+        val srcAspect = src.width.toFloat() / src.height.toFloat()
+
+        val cropW: Int
+        val cropH: Int
+        val cropX: Int
+        val cropY: Int
+        if (srcAspect > targetAspect) {
+            cropH = src.height
+            cropW = (src.height * targetAspect).toInt()
+            cropX = (src.width - cropW) / 2
+            cropY = 0
+        } else {
+            cropW = src.width
+            cropH = (src.width / targetAspect).toInt()
+            cropX = 0
+            cropY = (src.height - cropH) / 2
+        }
+
+        val cropped = Bitmap.createBitmap(src, cropX.coerceAtLeast(0), cropY.coerceAtLeast(0), cropW.coerceAtMost(src.width), cropH.coerceAtMost(src.height))
+        val scaled = Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        out.toByteArray()
+    }

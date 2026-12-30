@@ -1,0 +1,36 @@
+# Build outputs & Gradle / Kotlin caches
+.gradle/
+.kotlin/
+/build/
+/app/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# IDE & OS files
+*.iml
+/.idea/
+.DS_Store
+Thumbs.db
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Local environment & scratch files
+/local.properties
+.env
+.env.*
+TODO_TOMORROW.md
+
+# Signing keys & secrets (NEVER commit!)
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.pk8
+keystore.properties
+/keystore/
+google-services.json
