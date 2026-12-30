@@ -83,6 +83,7 @@ import com.hisaabkitaab.app.R
 import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
+import com.hisaabkitaab.app.ui.theme.LocalThemeDragController
 
 @Composable
 fun OfflineModeBanner(
@@ -468,6 +469,7 @@ fun AnimatedThemeSwitch(
 
     val currentIsDark by rememberUpdatedState(isDark)
     val currentOnToggle by rememberUpdatedState(onToggle)
+    val themeDrag = LocalThemeDragController.current
     var dragFraction by remember { mutableStateOf<Float?>(null) }
 
     val settledFraction by animateFloatAsState(
@@ -502,28 +504,32 @@ fun AnimatedThemeSwitch(
             .semantics {
                 contentDescription = if (isDark) "Switch to light mode" else "Switch to dark mode"
             }
-            .pointerInput(travelPx) {
+            .pointerInput(travelPx, themeDrag) {
                 var runningFraction = 0f
                 detectHorizontalDragGestures(
                     onDragStart = {
                         runningFraction = if (currentIsDark) 1f else 0f
                         dragFraction = runningFraction
+                        themeDrag?.dragProgress = runningFraction
                     },
                     onDragCancel = {
                         dragFraction = null
+                        themeDrag?.dragProgress = null
                     },
                     onDragEnd = {
                         val targetDark = runningFraction >= 0.5f
-                        dragFraction = null
                         if (targetDark != currentIsDark) {
                             currentOnToggle()
                         }
+                        dragFraction = null
+                        themeDrag?.dragProgress = null
                     },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         if (travelPx > 0f) {
                             runningFraction = (runningFraction + dragAmount / travelPx).coerceIn(0f, 1f)
                             dragFraction = runningFraction
+                            themeDrag?.dragProgress = runningFraction
                         }
                     },
                 )

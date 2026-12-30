@@ -1,7 +1,7 @@
 package com.hisaabkitaab.app.ui.theme
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -12,10 +12,15 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlin.math.abs
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
@@ -148,7 +153,14 @@ val DarkHisaabColors = HisaabColors(
     inkMuted = Color(0xFFB8A798),
 )
 
+@Stable
+class ThemeDragController {
+    /** Live 0f (Light) .. 1f (Dark) scrub progress while dragging the theme switch, or null at rest. */
+    var dragProgress by mutableStateOf<Float?>(null)
+}
+
 val LocalHisaabColors = compositionLocalOf { LightHisaabColors }
+val LocalThemeDragController = staticCompositionLocalOf<ThemeDragController?> { null }
 val LocalCalendarSystem = staticCompositionLocalOf { CalendarSystem.AD }
 val LocalIsOnline = compositionLocalOf { true }
 
@@ -237,22 +249,50 @@ fun HisaabKitaabTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    // Single scalar animator replaces 17 per-color Animatables — zero allocation at rest & buttery on older CPUs
-    val darkProgress by animateFloatAsState(
-        targetValue = if (darkTheme) 1f else 0f,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-        label = "themeDarkProgress",
-    )
-    val hk = remember(darkTheme, darkProgress) { lerpHisaabColors(darkTheme, darkProgress) }
-    val m3Scheme = remember(darkTheme, darkProgress) {
-        when {
-            darkProgress <= 0.001f -> LightM3ColorScheme
-            darkProgress >= 0.999f -> DarkM3ColorScheme
-            else -> buildM3ColorScheme(hk, darkTheme)
+    // Single scalar Animatable + live drag scrubbing:
+    // - While dragging the Light/Dark switch, the entire app theme scrubs 1:1 with the thumb (0f..1f)
+    // - On release, smoothly continues from the exact release point to 0f or 1f with zero jump
+    val dragController = remember { ThemeDragController() }
+    val progressAnim = remember { Animatable(if (darkTheme) 1f else 0f) }
+    val liveDrag = dragController.dragProgress
+
+    LaunchedEffect(liveDrag) {
+        if (liveDrag != null) {
+            progressAnim.snapTo(liveDrag.coerceIn(0f, 1f))
         }
     }
 
-    CompositionLocalProvider(LocalHisaabColors provides hk) {
+    LaunchedEffect(darkTheme, liveDrag == null) {
+        if (liveDrag == null) {
+            val target = if (darkTheme) 1f else 0f
+            val distance = abs(target - progressAnim.value)
+            if (distance > 0.001f) {
+                val duration = (420f * distance).toInt().coerceIn(90, 420)
+                progressAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = duration, easing = FastOutSlowInEasing),
+                )
+            } else {
+                progressAnim.snapTo(target)
+            }
+        }
+    }
+
+    val darkProgress = liveDrag?.coerceIn(0f, 1f) ?: progressAnim.value
+    val visualDark = darkProgress >= 0.5f
+    val hk = remember(visualDark, darkProgress) { lerpHisaabColors(visualDark, darkProgress) }
+    val m3Scheme = remember(visualDark, darkProgress) {
+        when {
+            darkProgress <= 0.001f -> LightM3ColorScheme
+            darkProgress >= 0.999f -> DarkM3ColorScheme
+            else -> buildM3ColorScheme(hk, visualDark)
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalHisaabColors provides hk,
+        LocalThemeDragController provides dragController,
+    ) {
         MaterialTheme(
             colorScheme = m3Scheme,
             typography = HisaabTypography,

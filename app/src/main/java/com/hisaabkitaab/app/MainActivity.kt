@@ -102,27 +102,6 @@ class MainActivity : ComponentActivity() {
                 else -> systemDark
             }
 
-            // Keep bottom navigation bar transparent & contrast-scrim-free across the entire transition,
-            // flipping system bar icon luminance cleanly at the midpoint of the 420ms theme crossfade.
-            var hasAppliedInitialBars by remember { mutableStateOf(false) }
-            LaunchedEffect(isDark) {
-                if (hasAppliedInitialBars) {
-                    delay(190L)
-                }
-                hasAppliedInitialBars = true
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    window.isNavigationBarContrastEnforced = false
-                    window.isStatusBarContrastEnforced = false
-                }
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = AndroidColor.TRANSPARENT
-                @Suppress("DEPRECATION")
-                window.statusBarColor = AndroidColor.TRANSPARENT
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                controller.isAppearanceLightStatusBars = !isDark
-                controller.isAppearanceLightNavigationBars = !isDark
-            }
-
             val isOnline by app.networkMonitor.isOnline.collectAsState()
             val cachedNotifs = remember { cacheStore.getNotifications() }
             var currentUser by remember {
@@ -205,6 +184,25 @@ class MainActivity : ComponentActivity() {
             ) {
             HisaabKitaabTheme(darkTheme = isDark) {
                 val rootHk = LocalHisaabColors.current
+                val visualDark = rootHk.isDark
+
+                // Flip system status & navigation bar icon luminance right when darkProgress crosses 0.5
+                // (works seamlessly for both live switch dragging and tap animations!)
+                LaunchedEffect(visualDark) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        window.isNavigationBarContrastEnforced = false
+                        @Suppress("DEPRECATION")
+                        window.isStatusBarContrastEnforced = false
+                    }
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = AndroidColor.TRANSPARENT
+                    @Suppress("DEPRECATION")
+                    window.statusBarColor = AndroidColor.TRANSPARENT
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    controller.isAppearanceLightStatusBars = !visualDark
+                    controller.isAppearanceLightNavigationBars = !visualDark
+                }
+
                 val startDest = if (currentUser != null) "dashboard" else "auth"
 
                 Box(
