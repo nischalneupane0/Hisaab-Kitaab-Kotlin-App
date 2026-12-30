@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.hisaabkitaab.app.BuildConfig
+import com.hisaabkitaab.app.core.date.BsDate
 import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.*
@@ -711,31 +712,408 @@ fun AddEditExpenseDialog(
     }
 
     if (datePickerOpen) {
-        val initialMillis = remember(selectedExpenseDate) {
-            selectedExpenseDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        if (calendarSystem == CalendarSystem.BS) {
+            BsDatePickerDialog(
+                initialDate = selectedExpenseDate,
+                onDismiss = { datePickerOpen = false },
+                onSelect = { picked ->
+                    selectedExpenseDate = picked
+                    datePickerOpen = false
+                },
+            )
+        } else {
+            val initialMillis = remember(selectedExpenseDate) {
+                selectedExpenseDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+            }
+            val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+            DatePickerDialog(
+                onDismissRequest = { datePickerOpen = false },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pickerState.selectedDateMillis?.let { millis ->
+                                selectedExpenseDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                            }
+                            datePickerOpen = false
+                        },
+                    ) {
+                        Text("Select", fontWeight = FontWeight.Bold, color = hk.crimsonText)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { datePickerOpen = false }) {
+                        Text("Cancel", color = hk.inkSecondary)
+                    }
+                },
+            ) {
+                DatePicker(state = pickerState)
+            }
         }
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
-        DatePickerDialog(
-            onDismissRequest = { datePickerOpen = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pickerState.selectedDateMillis?.let { millis ->
-                            selectedExpenseDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
-                        }
-                        datePickerOpen = false
-                    },
-                ) {
-                    Text("Select", fontWeight = FontWeight.Bold, color = hk.crimsonText)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { datePickerOpen = false }) {
-                    Text("Cancel", color = hk.inkSecondary)
-                }
-            },
+    }
+}
+
+@Composable
+private fun BsDatePickerDialog(
+    initialDate: LocalDate,
+    onDismiss: () -> Unit,
+    onSelect: (LocalDate) -> Unit,
+) {
+    val hk = LocalHisaabColors.current
+    val todayAd = remember { LocalDate.now() }
+    val todayBs = remember(todayAd) {
+        NepaliDateConverter.adToBs(todayAd) ?: BsDate(2083, 9, 15, "Poush")
+    }
+    val initialBs = remember(initialDate) {
+        NepaliDateConverter.adToBs(initialDate) ?: todayBs
+    }
+
+    var viewYear by remember(initialBs) { mutableIntStateOf(initialBs.year) }
+    var viewMonth by remember(initialBs) { mutableIntStateOf(initialBs.month) }
+    var pickedYear by remember(initialBs) { mutableIntStateOf(initialBs.year) }
+    var pickedMonth by remember(initialBs) { mutableIntStateOf(initialBs.month) }
+    var pickedDay by remember(initialBs) { mutableIntStateOf(initialBs.day) }
+
+    var monthMenuOpen by remember { mutableStateOf(false) }
+    var yearMenuOpen by remember { mutableStateOf(false) }
+
+    val daysInMonth = remember(viewYear, viewMonth) {
+        NepaliDateConverter.daysInBsMonth(viewYear, viewMonth)
+    }
+    // 0 = Sunday .. 6 = Saturday (matching official Nepali calendar layout)
+    val startOffset = remember(viewYear, viewMonth) {
+        val firstAd = NepaliDateConverter.bsToAd(viewYear, viewMonth, 1)
+        if (firstAd == null) 0 else firstAd.dayOfWeek.value % 7
+    }
+    val pickedAd = remember(pickedYear, pickedMonth, pickedDay) {
+        NepaliDateConverter.bsToAd(pickedYear, pickedMonth, pickedDay) ?: initialDate
+    }
+    val monthNames = NepaliDateConverter.bsMonthNames
+    val yearOptions = remember {
+        (NepaliDateConverter.MAX_BS_YEAR downTo NepaliDateConverter.MIN_BS_YEAR).toList()
+    }
+    val canPrev = viewYear > NepaliDateConverter.MIN_BS_YEAR || viewMonth > 1
+    val canNext = viewYear < NepaliDateConverter.MAX_BS_YEAR || viewMonth < 12
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            color = hk.card,
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 360.dp)
+                .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
         ) {
-            DatePicker(state = pickerState)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Branded Bikram Sambat Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hk.crimson)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "BIKRAM SAMBAT CALENDAR",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp,
+                            color = Color.White.copy(alpha = 0.82f),
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "${monthNames[(pickedMonth - 1).coerceIn(0, 11)]} $pickedDay, $pickedYear BS",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "${NepaliDateConverter.formatLocalDate(pickedAd, CalendarSystem.AD)} AD",
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.86f),
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            viewYear = todayBs.year
+                            viewMonth = todayBs.month
+                            pickedYear = todayBs.year
+                            pickedMonth = todayBs.month
+                            pickedDay = todayBs.day
+                        },
+                        color = Color.White.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(
+                            text = "Today",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+
+                // Month & Year Controls
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(hk.cardAlt)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        enabled = canPrev,
+                        onClick = {
+                            if (viewMonth > 1) {
+                                viewMonth -= 1
+                            } else if (viewYear > NepaliDateConverter.MIN_BS_YEAR) {
+                                viewYear -= 1
+                                viewMonth = 12
+                            }
+                        },
+                    ) {
+                        Icon(
+                            Icons.Rounded.ChevronLeft,
+                            contentDescription = "Previous month",
+                            tint = if (canPrev) hk.inkPrimary else hk.inkMuted.copy(alpha = 0.4f),
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box {
+                            Surface(
+                                onClick = { monthMenuOpen = true },
+                                color = hk.card,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.border(1.dp, hk.border, RoundedCornerShape(10.dp)),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = monthNames[(viewMonth - 1).coerceIn(0, 11)],
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = hk.inkPrimary,
+                                    )
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = hk.inkSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = monthMenuOpen,
+                                onDismissRequest = { monthMenuOpen = false },
+                                containerColor = hk.card,
+                                modifier = Modifier.heightIn(max = 280.dp),
+                            ) {
+                                monthNames.forEachIndexed { idx, name ->
+                                    val mNum = idx + 1
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = name,
+                                                fontWeight = if (mNum == viewMonth) FontWeight.ExtraBold else FontWeight.Medium,
+                                                color = if (mNum == viewMonth) hk.crimsonText else hk.inkPrimary,
+                                            )
+                                        },
+                                        onClick = {
+                                            viewMonth = mNum
+                                            monthMenuOpen = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        Box {
+                            Surface(
+                                onClick = { yearMenuOpen = true },
+                                color = hk.card,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.border(1.dp, hk.border, RoundedCornerShape(10.dp)),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = "$viewYear",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = hk.inkPrimary,
+                                    )
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = hk.inkSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = yearMenuOpen,
+                                onDismissRequest = { yearMenuOpen = false },
+                                containerColor = hk.card,
+                                modifier = Modifier.heightIn(max = 280.dp),
+                            ) {
+                                yearOptions.forEach { yr ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "$yr BS",
+                                                fontWeight = if (yr == viewYear) FontWeight.ExtraBold else FontWeight.Medium,
+                                                color = if (yr == viewYear) hk.crimsonText else hk.inkPrimary,
+                                            )
+                                        },
+                                        onClick = {
+                                            viewYear = yr
+                                            yearMenuOpen = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    IconButton(
+                        enabled = canNext,
+                        onClick = {
+                            if (viewMonth < 12) {
+                                viewMonth += 1
+                            } else if (viewYear < NepaliDateConverter.MAX_BS_YEAR) {
+                                viewYear += 1
+                                viewMonth = 1
+                            }
+                        },
+                    ) {
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = "Next month",
+                            tint = if (canNext) hk.inkPrimary else hk.inkMuted.copy(alpha = 0.4f),
+                        )
+                    }
+                }
+
+                // Weekday Labels + Calendar Day Grid (Sun..Sat)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val weekdays = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        weekdays.forEachIndexed { idx, wd ->
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = wd,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (idx == 6) hk.crimsonText else hk.inkMuted,
+                                )
+                            }
+                        }
+                    }
+
+                    val totalCells = startOffset + daysInMonth
+                    val rows = (totalCells + 6) / 7
+                    for (r in 0 until rows) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            for (c in 0 until 7) {
+                                val cellIndex = r * 7 + c
+                                val dayNum = cellIndex - startOffset + 1
+                                if (dayNum !in 1..daysInMonth) {
+                                    Box(modifier = Modifier.weight(1f).height(38.dp))
+                                } else {
+                                    val isSelected = viewYear == pickedYear && viewMonth == pickedMonth && dayNum == pickedDay
+                                    val isToday = viewYear == todayBs.year && viewMonth == todayBs.month && dayNum == todayBs.day
+                                    val isSaturday = c == 6
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    isSelected -> hk.crimson
+                                                    isToday -> hk.settledSoft
+                                                    else -> Color.Transparent
+                                                }
+                                            )
+                                            .then(
+                                                if (isToday && !isSelected) {
+                                                    Modifier.border(1.5.dp, hk.settled, CircleShape)
+                                                } else Modifier
+                                            )
+                                            .clickable {
+                                                pickedYear = viewYear
+                                                pickedMonth = viewMonth
+                                                pickedDay = dayNum
+                                            },
+                                    ) {
+                                        Text(
+                                            text = "$dayNum",
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected || isToday) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            color = when {
+                                                isSelected -> Color.White
+                                                isToday -> hk.settledText
+                                                isSaturday -> hk.crimsonText
+                                                else -> hk.inkPrimary
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = hk.border.copy(alpha = 0.5f))
+
+                // Dialog Actions
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        onClick = { onSelect(pickedAd) },
+                        colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("Select", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
     }
 }

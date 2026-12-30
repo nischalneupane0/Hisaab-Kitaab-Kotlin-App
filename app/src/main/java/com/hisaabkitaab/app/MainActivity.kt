@@ -81,7 +81,7 @@ class MainActivity : ComponentActivity() {
             var themeToggleTick by remember { mutableIntStateOf(0) }
             var calendarSystem by remember {
                 mutableStateOf(
-                    if (sessionStore.getCalendarSystem() == "BS") CalendarSystem.BS else CalendarSystem.AD
+                    if (sessionStore.getCalendarSystem() == "AD") CalendarSystem.AD else CalendarSystem.BS
                 )
             }
             val isDark = when (themePref) {

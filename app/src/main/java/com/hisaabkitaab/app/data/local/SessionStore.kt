@@ -43,7 +43,7 @@ class SessionStore(context: Context) {
         prefs.edit().putString(KEY_THEME, mode).apply()
     }
 
-    fun getCalendarSystem(): String = prefs.getString(KEY_CALENDAR, "AD") ?: "AD"
+    fun getCalendarSystem(): String = prefs.getString(KEY_CALENDAR, "BS") ?: "BS"
 
     fun setCalendarSystem(cal: String) {
         prefs.edit().putString(KEY_CALENDAR, cal).apply()

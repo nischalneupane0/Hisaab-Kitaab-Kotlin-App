@@ -223,6 +223,14 @@ object NepaliDateConverter {
         return null
     }
 
+    val bsMonthNames: List<String> get() = monthNames
+
+    fun daysInBsMonth(bsYear: Int, bsMonth: Int): Int {
+        val idx = bsYear - MIN_BS_YEAR
+        if (idx !in bsMonthDays.indices || bsMonth !in 1..12) return 30
+        return bsMonthDays[idx][bsMonth - 1]
+    }
+
     fun bsToAd(bsYear: Int, bsMonth: Int, bsDay: Int): LocalDate? {
         val idx = bsYear - MIN_BS_YEAR
         if (idx !in bsMonthDays.indices || bsMonth !in 1..12) return null
