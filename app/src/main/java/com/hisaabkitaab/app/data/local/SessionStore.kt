@@ -49,10 +49,21 @@ class SessionStore(context: Context) {
         prefs.edit().putString(KEY_CALENDAR, cal).apply()
     }
 
+    fun getFcmToken(): String? = prefs.getString(KEY_FCM_TOKEN, null)
+
+    fun saveFcmToken(token: String) {
+        prefs.edit().putString(KEY_FCM_TOKEN, token).apply()
+    }
+
+    fun clearFcmToken() {
+        prefs.edit().remove(KEY_FCM_TOKEN).apply()
+    }
+
     companion object {
         private const val KEY_ACCESS_TOKEN = "hk_access_token"
         private const val KEY_CACHED_USER = "hk_cached_user"
         private const val KEY_THEME = "hk_theme"
         private const val KEY_CALENDAR = "hk_calendar"
+        private const val KEY_FCM_TOKEN = "hk_fcm_token"
     }
 }

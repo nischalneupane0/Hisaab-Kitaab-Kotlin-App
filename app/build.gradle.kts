@@ -112,7 +112,15 @@ dependencies {
     implementation(libs.mlkit.barcode.scanning)
     implementation(libs.zxing.core)
     implementation(libs.androidx.browser)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
 
     debugImplementation(libs.androidx.ui.tooling)
     testImplementation(libs.junit)
+}
+
+// Automatically activate Firebase Google Services when local app/google-services.json is present
+// (kept gitignored so the public repository builds cleanly without private Firebase config)
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }

@@ -45,6 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
@@ -57,6 +60,7 @@ import com.hisaabkitaab.app.data.model.*
 import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.data.remote.GroupWebSocketClient
 import com.hisaabkitaab.app.data.remote.WsConnectionState
+import com.hisaabkitaab.app.push.HisaabPushManager
 import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.ToastKind
 import kotlinx.serialization.json.jsonObject
@@ -82,13 +86,35 @@ fun GroupDetailScreen(
     cacheStore: LocalCacheStore,
     groupId: String,
     initialReceiptId: String? = null,
+    initialTab: String? = null,
     onBack: () -> Unit,
 ) {
     val hk = LocalHisaabColors.current
     val calendarSystem = LocalCalendarSystem.current
     val toast = LocalToastController.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+
+    // Track foreground visibility of this exact group so OS push notifications are suppressed
+    // ONLY while the user is actively looking at it (screen-off / backgrounded still receives push!)
+    DisposableEffect(lifecycleOwner, groupId) {
+        HisaabPushManager.setActiveGroup(groupId)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> HisaabPushManager.setActiveGroup(groupId)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> HisaabPushManager.setActiveGroup(null)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (HisaabPushManager.isViewingGroup(groupId)) {
+                HisaabPushManager.setActiveGroup(null)
+            }
+        }
+    }
 
     val cachedBundle = remember(groupId) { cacheStore.getGroupBundle(groupId) }
     var loading by remember(groupId) { mutableStateOf(cachedBundle == null) }
@@ -101,7 +127,16 @@ fun GroupDetailScreen(
     var settlements by remember(groupId) { mutableStateOf(cachedBundle?.settlements ?: emptyList()) }
     var debounceJob by remember { mutableStateOf<Job?>(null) }
 
-    var selectedTab by remember { mutableStateOf(GroupTab.EXPENSES) }
+    var selectedTab by remember(groupId, initialTab) {
+        mutableStateOf(
+            when (initialTab?.lowercase()) {
+                "members" -> GroupTab.MEMBERS
+                "settlements" -> GroupTab.SETTLEMENTS
+                "activity" -> GroupTab.ACTIVITY
+                else -> GroupTab.EXPENSES
+            }
+        )
+    }
     var oneGoMode by remember { mutableStateOf(false) }
     var preferredCollectorId by remember { mutableStateOf<String?>(null) }
 

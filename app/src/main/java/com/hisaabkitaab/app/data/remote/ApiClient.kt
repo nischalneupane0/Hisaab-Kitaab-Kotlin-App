@@ -387,4 +387,33 @@ class ApiClient(
             "{}".toRequestBody(jsonMediaType),
         )
     }
+
+    @Serializable
+    private data class RegisterDeviceTokenReq(
+        val platform: String,
+        val endpointOrToken: String,
+    )
+
+    @Serializable
+    private data class UnregisterDeviceTokenReq(
+        val endpointOrToken: String,
+    )
+
+    suspend fun registerDeviceToken(platform: String, endpointOrToken: String) {
+        execute(
+            "POST",
+            "/notifications/device-tokens",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+            jsonBody(RegisterDeviceTokenReq(platform, endpointOrToken)),
+        )
+    }
+
+    suspend fun unregisterDeviceToken(endpointOrToken: String) {
+        execute(
+            "DELETE",
+            "/notifications/device-tokens",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+            jsonBody(UnregisterDeviceTokenReq(endpointOrToken)),
+        )
+    }
 }

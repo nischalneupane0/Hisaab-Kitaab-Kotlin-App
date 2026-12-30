@@ -1,14 +1,19 @@
 package com.hisaabkitaab.app
 
+import android.Manifest
 import android.app.UiModeManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -29,6 +34,7 @@ import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.data.model.NotificationDto
 import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiException
+import com.hisaabkitaab.app.push.HisaabPushManager
 import com.hisaabkitaab.app.ui.auth.AuthScreen
 import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.ToastKind
@@ -44,7 +50,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private data class PendingPushNavigation(
+        val groupId: String,
+        val targetTab: String? = null,
+        val receiptId: String? = null,
+    )
+
     private var pendingJoinCode = mutableStateOf<String?>(null)
+    private var pendingPushNav = mutableStateOf<PendingPushNavigation?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,6 +124,32 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             val toastController = remember { TopToastController() }
 
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission(),
+            ) { granted ->
+                if (granted && sessionStore.getAccessToken() != null) {
+                    scope.launch {
+                        HisaabPushManager.syncTokenWithBackend(this@MainActivity, api, sessionStore)
+                    }
+                }
+            }
+
+            // Ask for OS Notification permission (Android 13+) and register FCM push token whenever signed in
+            LaunchedEffect(currentUser?.id) {
+                if (currentUser != null && sessionStore.getAccessToken() != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                    HisaabPushManager.syncTokenWithBackend(this@MainActivity, api, sessionStore)
+                }
+            }
+
             fun refreshNotifications() {
                 if (sessionStore.getAccessToken() == null) return
                 scope.launch {
@@ -149,6 +188,23 @@ class MainActivity : ComponentActivity() {
                 if (!deepCode.isNullOrBlank()) {
                     navController.navigate("join/$deepCode")
                     pendingJoinCode.value = null
+                }
+            }
+
+            // Navigate if opened by tapping an OS push notification (even from cold start)
+            val pushNav by pendingPushNav
+            LaunchedEffect(pushNav, currentUser?.id) {
+                val target = pushNav ?: return@LaunchedEffect
+                if (currentUser != null) {
+                    val params = buildList {
+                        if (!target.receiptId.isNullOrBlank()) add("receipt=${target.receiptId}")
+                        if (!target.targetTab.isNullOrBlank()) add("tab=${target.targetTab}")
+                    }
+                    val query = if (params.isNotEmpty()) "?${params.joinToString("&")}" else ""
+                    navController.navigate("group/${target.groupId}$query") {
+                        launchSingleTop = true
+                    }
+                    pendingPushNav.value = null
                 }
             }
 
@@ -268,6 +324,11 @@ class MainActivity : ComponentActivity() {
                                 onJoinCode = { code -> navController.navigate("join/$code") },
                                 onLogout = {
                                     scope.launch {
+                                        HisaabPushManager.unregisterTokenOnLogout(
+                                            this@MainActivity,
+                                            api,
+                                            sessionStore,
+                                        )
                                         api.logout()
                                         sessionStore.clearAuth()
                                         cacheStore.clearAll()
@@ -285,10 +346,15 @@ class MainActivity : ComponentActivity() {
                     }
 
                     composable(
-                        route = "group/{groupId}?receipt={receipt}",
+                        route = "group/{groupId}?receipt={receipt}&tab={tab}",
                         arguments = listOf(
                             navArgument("groupId") { type = NavType.StringType },
                             navArgument("receipt") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
+                            navArgument("tab") {
                                 type = NavType.StringType
                                 nullable = true
                                 defaultValue = null
@@ -297,11 +363,13 @@ class MainActivity : ComponentActivity() {
                     ) { entry ->
                         val gId = entry.arguments?.getString("groupId").orEmpty()
                         val rId = entry.arguments?.getString("receipt")
+                        val tabArg = entry.arguments?.getString("tab")
                         GroupDetailScreen(
                             api = api,
                             cacheStore = cacheStore,
                             groupId = gId,
                             initialReceiptId = rId,
+                            initialTab = tabArg,
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -367,7 +435,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleDeepLink(intent: Intent?) {
-        val data = intent?.data ?: return
+        if (intent == null) return
+        val pushGroupId = intent.getStringExtra(HisaabPushManager.EXTRA_GROUP_ID)
+        if (!pushGroupId.isNullOrBlank()) {
+            pendingPushNav.value = PendingPushNavigation(
+                groupId = pushGroupId,
+                targetTab = intent.getStringExtra(HisaabPushManager.EXTRA_TARGET_TAB),
+                receiptId = intent.getStringExtra(HisaabPushManager.EXTRA_RECEIPT_ID),
+            )
+            intent.removeExtra(HisaabPushManager.EXTRA_GROUP_ID)
+            intent.removeExtra(HisaabPushManager.EXTRA_TARGET_TAB)
+            intent.removeExtra(HisaabPushManager.EXTRA_RECEIPT_ID)
+            return
+        }
+
+        val data = intent.data ?: return
         val segments = data.pathSegments
         if (segments.size >= 2 && segments[0].equals("join", ignoreCase = true)) {
             pendingJoinCode.value = segments[1].uppercase()

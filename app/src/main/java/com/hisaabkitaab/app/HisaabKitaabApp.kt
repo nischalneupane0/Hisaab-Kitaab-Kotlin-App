@@ -8,6 +8,7 @@ import coil.memory.MemoryCache
 import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.local.SessionStore
 import com.hisaabkitaab.app.data.remote.ApiClient
+import com.hisaabkitaab.app.push.HisaabPushManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,7 @@ class HisaabKitaabApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        HisaabPushManager.ensureNotificationChannels(this)
         // Pre-warm SharedPreferences, cached groups, and OkHttp/TLS off the main UI thread
         // so the first frame draws immediately when the user taps the app icon.
         appScope.launch {
