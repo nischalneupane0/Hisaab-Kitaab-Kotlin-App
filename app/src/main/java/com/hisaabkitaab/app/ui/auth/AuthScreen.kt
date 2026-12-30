@@ -41,11 +41,16 @@ import com.hisaabkitaab.app.BuildConfig
 import com.hisaabkitaab.app.R
 import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiClient
+import com.hisaabkitaab.app.data.remote.ApiException
 import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
+import com.hisaabkitaab.app.ui.components.LocalToastController
+import com.hisaabkitaab.app.ui.components.ToastKind
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
+import com.hisaabkitaab.app.ui.theme.LocalIsOnline
 import com.hisaabkitaab.app.ui.theme.PlusJakartaSansFamily
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 @Composable
 fun AuthScreen(
@@ -55,10 +60,35 @@ fun AuthScreen(
     onSignedIn: (user: UserDto, token: String, claimedCount: Int) -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val isOnlineState = rememberUpdatedState(LocalIsOnline.current)
+    val toast = LocalToastController.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var signingIn by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+
+    fun showOfflineSignInToast() {
+        toast.show(
+            title = "Connect to the internet to sign in",
+            body = "Please turn on Wi-Fi or mobile data and try again.",
+            kind = ToastKind.ERROR,
+        )
+    }
+
+    fun isNetworkFailure(throwable: Throwable? = null, message: String? = null): Boolean {
+        if (throwable is IOException) return true
+        if (throwable is ApiException && (throwable.code == "OFFLINE" || throwable.statusCode == 0)) return true
+        val raw = (message ?: throwable?.localizedMessage ?: throwable?.message).orEmpty().lowercase()
+        return raw.contains("unable to resolve host") ||
+            raw.contains("no address associated") ||
+            raw.contains("network") ||
+            raw.contains("no internet") ||
+            raw.contains("offline") ||
+            raw.contains("failed to connect") ||
+            raw.contains("timed out") ||
+            raw.contains("timeout") ||
+            raw.contains("connection interrupted") ||
+            raw.contains("7:")
+    }
 
     // Synchronize top hero gradient directly with Theme's darkProgress so top & bottom transition in 100% lockstep
     val heroTop = lerp(Color(0xFF981926), Color(0xFF5A0D16), hk.darkProgress)
@@ -210,24 +240,6 @@ fun AuthScreen(
                                 subtitle = "Track eSewa, Khalti by IME, Bank & Cash with confirmation.",
                             )
                         }
-
-                        if (error != null) {
-                            Surface(
-                                color = hk.crimsonSoft,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, hk.crimson.copy(alpha = 0.5f), RoundedCornerShape(14.dp)),
-                            ) {
-                                Text(
-                                    text = error!!,
-                                    color = hk.crimsonText,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(12.dp),
-                                )
-                            }
-                        }
                     }
 
                     // Bottom Pinned Action Area
@@ -239,7 +251,10 @@ fun AuthScreen(
                         Button(
                             onClick = {
                                 if (signingIn) return@Button
-                                error = null
+                                if (!isOnlineState.value) {
+                                    showOfflineSignInToast()
+                                    return@Button
+                                }
                                 signingIn = true
                                 scope.launch {
                                     try {
@@ -252,10 +267,28 @@ fun AuthScreen(
                                                 onSignedIn(login.user, login.accessToken, login.claimedGroupsCount)
                                             }
                                             GoogleSignInResult.Cancelled -> Unit
-                                            is GoogleSignInResult.Error -> error = res.message
+                                            is GoogleSignInResult.Error -> {
+                                                if (!isOnlineState.value || isNetworkFailure(message = res.message)) {
+                                                    showOfflineSignInToast()
+                                                } else {
+                                                    toast.show(
+                                                        title = "Sign in failed",
+                                                        body = res.message,
+                                                        kind = ToastKind.ERROR,
+                                                    )
+                                                }
+                                            }
                                         }
                                     } catch (e: Exception) {
-                                        error = e.message ?: "Sign in failed"
+                                        if (!isOnlineState.value || isNetworkFailure(throwable = e)) {
+                                            showOfflineSignInToast()
+                                        } else {
+                                            toast.show(
+                                                title = "Sign in failed",
+                                                body = e.message ?: "Unable to sign in right now. Please try again.",
+                                                kind = ToastKind.ERROR,
+                                            )
+                                        }
                                     } finally {
                                         signingIn = false
                                     }

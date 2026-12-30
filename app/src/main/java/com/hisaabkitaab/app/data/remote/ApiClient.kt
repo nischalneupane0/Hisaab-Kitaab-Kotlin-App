@@ -21,6 +21,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -91,8 +92,24 @@ class ApiClient(
             reqBuilder.header("Idempotency-Key", idempotencyKey)
         }
 
-        val response = httpClient.newCall(reqBuilder.build()).execute()
-        val raw = response.body?.string().orEmpty()
+        val response = try {
+            httpClient.newCall(reqBuilder.build()).execute()
+        } catch (_: IOException) {
+            throw ApiException(
+                statusCode = 0,
+                code = "OFFLINE",
+                message = "No internet connection. Please check your network and try again.",
+            )
+        }
+        val raw = try {
+            response.body?.string().orEmpty()
+        } catch (_: IOException) {
+            throw ApiException(
+                statusCode = 0,
+                code = "OFFLINE",
+                message = "Connection interrupted. Please check your internet and try again.",
+            )
+        }
         val envelope = runCatching {
             json.decodeFromString(ApiEnvelope.serializer(serializer), raw)
         }.getOrNull()
