@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +61,7 @@ import kotlin.math.sin
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.hisaabkitaab.app.R
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 
@@ -132,16 +135,17 @@ data class PaymentMethodUi(
 val PAYMENT_METHOD_OPTIONS: List<PaymentMethodUi> = listOf(
     PaymentMethodUi("BANK", "Bank", Color(0xFF1E3A8A)),
     PaymentMethodUi("ESEWA", "eSewa", Color(0xFF60BB46)),
-    PaymentMethodUi("KHALTI", "Khalti", Color(0xFF5C2D91)),
-    PaymentMethodUi("IMEPAY", "IME Pay", Color(0xFFE31E24)),
+    PaymentMethodUi("KHALTI", "Khalti by IME", Color(0xFFDB1F26)),
     PaymentMethodUi("CASH", "Cash", Color(0xFF0E7A55)),
 )
 
-fun formatPaymentMethodLabel(method: String): String =
-    PAYMENT_METHOD_OPTIONS.firstOrNull { it.id.equals(method, ignoreCase = true) }?.label ?: method
+fun formatPaymentMethodLabel(method: String): String = when (method.uppercase()) {
+    "KHALTI", "IMEPAY" -> "Khalti by IME"
+    else -> PAYMENT_METHOD_OPTIONS.firstOrNull { it.id.equals(method, ignoreCase = true) }?.label ?: method
+}
 
 /**
- * Crisp native Compose vector logos matching the official eSewa, Khalti, IME Pay, Bank, and Cash brand icons.
+ * Crisp brand icons matching the official eSewa, Khalti by IME, Bank, and Cash payment options.
  */
 @Composable
 fun PaymentMethodLogo(
@@ -150,90 +154,19 @@ fun PaymentMethodLogo(
     modifier: Modifier = Modifier,
 ) {
     when (method.uppercase()) {
-        "ESEWA" -> Canvas(modifier = modifier.size(size)) {
-            val w = this.size.width
-            val h = this.size.height
-            drawCircle(color = Color(0xFF60BB46), radius = w * 0.48f)
-            val stroke = Stroke(width = w * 0.095f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            drawArc(
-                color = Color.White,
-                startAngle = -140f,
-                sweepAngle = 310f,
-                useCenter = false,
-                topLeft = Offset(w * 0.25f, h * 0.26f),
-                size = Size(w * 0.48f, h * 0.48f),
-                style = stroke,
-            )
-            drawLine(
-                color = Color.White,
-                start = Offset(w * 0.26f, h * 0.54f),
-                end = Offset(w * 0.72f, h * 0.41f),
-                strokeWidth = w * 0.09f,
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = Color.White,
-                start = Offset(w * 0.78f, h * 0.50f),
-                end = Offset(w * 0.96f, h * 0.50f),
-                strokeWidth = w * 0.085f,
-                cap = StrokeCap.Round,
-            )
-        }
+        "ESEWA" -> Image(
+            painter = painterResource(id = R.drawable.ic_esewa_logo),
+            contentDescription = "eSewa",
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size),
+        )
 
-        "KHALTI" -> Canvas(modifier = modifier.size(size)) {
-            val w = this.size.width
-            val h = this.size.height
-            // Side amber-gold pocket tab
-            val tab = Path().apply {
-                moveTo(w * 0.20f, h * 0.27f)
-                lineTo(w * 0.06f, h * 0.29f)
-                lineTo(w * 0.09f, h * 0.51f)
-                lineTo(w * 0.22f, h * 0.49f)
-                close()
-            }
-            drawPath(tab, color = Color(0xFFF5A623))
-            // Purple pocket shield
-            val pocket = Path().apply {
-                moveTo(w * 0.20f, h * 0.16f)
-                lineTo(w * 0.86f, h * 0.16f)
-                lineTo(w * 0.81f, h * 0.65f)
-                lineTo(w * 0.53f, h * 0.85f)
-                lineTo(w * 0.25f, h * 0.65f)
-                close()
-            }
-            drawPath(pocket, color = Color(0xFF5C2D91))
-            val stroke = Stroke(width = w * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            drawLine(Color.White, Offset(w * 0.40f, h * 0.29f), Offset(w * 0.40f, h * 0.65f), stroke.width, StrokeCap.Round)
-            drawLine(Color.White, Offset(w * 0.64f, h * 0.29f), Offset(w * 0.44f, h * 0.47f), stroke.width, StrokeCap.Round)
-            drawLine(Color.White, Offset(w * 0.44f, h * 0.47f), Offset(w * 0.65f, h * 0.65f), stroke.width, StrokeCap.Round)
-        }
-
-        "IMEPAY" -> Canvas(modifier = modifier.size(size)) {
-            val w = this.size.width
-            val h = this.size.height
-            drawRoundRect(
-                color = Color(0xFFE31E24),
-                cornerRadius = CornerRadius(w * 0.20f, h * 0.20f),
-            )
-            // Iconic soaring white paper plane
-            val plane = Path().apply {
-                moveTo(w * 0.78f, h * 0.22f)
-                lineTo(w * 0.20f, h * 0.40f)
-                lineTo(w * 0.39f, h * 0.54f)
-                lineTo(w * 0.67f, h * 0.33f)
-                lineTo(w * 0.46f, h * 0.59f)
-                lineTo(w * 0.62f, h * 0.74f)
-                close()
-            }
-            drawPath(plane, color = Color.White)
-            val tail = Path().apply {
-                moveTo(w * 0.40f, h * 0.56f)
-                lineTo(w * 0.40f, h * 0.74f)
-                lineTo(w * 0.50f, h * 0.64f)
-                close()
-            }
-            drawPath(tail, color = Color(0xFFFFCDD2))
-        }
+        "KHALTI", "IMEPAY" -> Image(
+            painter = painterResource(id = R.drawable.ic_khalti_ime_logo),
+            contentDescription = "Khalti by IME",
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size),
+        )
 
         "BANK" -> Canvas(modifier = modifier.size(size)) {
             val w = this.size.width
