@@ -23,6 +23,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -35,7 +36,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import coil.request.ImageRequest
@@ -446,7 +451,7 @@ fun AnimatedThemeIcon(
 
 /**
  * Tactile animated Day/Night toggle switch with sliding thumb and morphing Sun <-> Moon icon.
- * Works cleanly on both dark/crimson headers (onHero = true) and standard light/dark surfaces.
+ * Supports both tap and smooth touch-drag sliding, consuming horizontal drags so it works cleanly inside drawers.
  */
 @Composable
 fun AnimatedThemeSwitch(
@@ -458,44 +463,34 @@ fun AnimatedThemeSwitch(
     val trackWidth = 62.dp
     val trackHeight = 34.dp
     val thumbSize = 26.dp
+    val travelDp = trackWidth - thumbSize - 8.dp
+    val travelPx = with(LocalDensity.current) { travelDp.toPx() }
 
-    val thumbOffset by animateDpAsState(
-        targetValue = if (isDark) trackWidth - thumbSize - 4.dp else 4.dp,
+    val currentIsDark by rememberUpdatedState(isDark)
+    val currentOnToggle by rememberUpdatedState(onToggle)
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+
+    val settledFraction by animateFloatAsState(
+        targetValue = if (isDark) 1f else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = 340f,
         ),
-        label = "themeThumbOffset",
+        label = "themeThumbFraction",
     )
-    val trackColor by animateColorAsState(
-        targetValue = when {
-            isDark && onHero -> Color(0xFF1F1629)
-            isDark -> Color(0xFF231C30)
-            onHero -> Color(0xFFFDE68A).copy(alpha = 0.34f)
-            else -> Color(0xFFFCE8C3)
-        },
-        animationSpec = tween(460, easing = FastOutSlowInEasing),
-        label = "themeTrackColor",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isDark -> Color(0xFFF6D277).copy(alpha = 0.55f)
-            onHero -> Color.White.copy(alpha = 0.5f)
-            else -> Color(0xFFD99B26).copy(alpha = 0.55f)
-        },
-        animationSpec = tween(460, easing = FastOutSlowInEasing),
-        label = "themeBorderColor",
-    )
-    val thumbBg by animateColorAsState(
-        targetValue = if (isDark) Color(0xFF342A47) else Color.White,
-        animationSpec = tween(460, easing = FastOutSlowInEasing),
-        label = "themeThumbBg",
-    )
-    val decorProgress by animateFloatAsState(
-        targetValue = if (isDark) 1f else 0f,
-        animationSpec = tween(460, easing = FastOutSlowInEasing),
-        label = "themeDecor",
-    )
+    val fraction = (dragFraction ?: settledFraction).coerceIn(0f, 1f)
+    val thumbOffset = 4.dp + travelDp * fraction
+
+    val lightTrack = if (onHero) Color(0xFFFDE68A).copy(alpha = 0.34f) else Color(0xFFFCE8C3)
+    val darkTrack = if (onHero) Color(0xFF1F1629) else Color(0xFF231C30)
+    val trackColor = lerp(lightTrack, darkTrack, fraction)
+
+    val lightBorder = if (onHero) Color.White.copy(alpha = 0.5f) else Color(0xFFD99B26).copy(alpha = 0.55f)
+    val darkBorder = Color(0xFFF6D277).copy(alpha = 0.55f)
+    val borderColor = lerp(lightBorder, darkBorder, fraction)
+
+    val thumbBg = lerp(Color.White, Color(0xFF342A47), fraction)
+    val previewDark = fraction >= 0.5f
 
     val interactionSource = remember { MutableInteractionSource() }
     Box(
@@ -506,6 +501,32 @@ fun AnimatedThemeSwitch(
             .border(1.2.dp, borderColor, RoundedCornerShape(999.dp))
             .semantics {
                 contentDescription = if (isDark) "Switch to light mode" else "Switch to dark mode"
+            }
+            .pointerInput(travelPx) {
+                var runningFraction = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        runningFraction = if (currentIsDark) 1f else 0f
+                        dragFraction = runningFraction
+                    },
+                    onDragCancel = {
+                        dragFraction = null
+                    },
+                    onDragEnd = {
+                        val targetDark = runningFraction >= 0.5f
+                        dragFraction = null
+                        if (targetDark != currentIsDark) {
+                            currentOnToggle()
+                        }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        if (travelPx > 0f) {
+                            runningFraction = (runningFraction + dragAmount / travelPx).coerceIn(0f, 1f)
+                            dragFraction = runningFraction
+                        }
+                    },
+                )
             }
             .clickable(
                 interactionSource = interactionSource,
@@ -518,8 +539,8 @@ fun AnimatedThemeSwitch(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val nightAlpha = decorProgress.coerceIn(0f, 1f)
-            val dayAlpha = (1f - nightAlpha).coerceIn(0f, 1f)
+            val nightAlpha = fraction
+            val dayAlpha = 1f - fraction
 
             if (nightAlpha > 0.02f) {
                 drawCircle(Color(0xFFF6D277).copy(alpha = nightAlpha * 0.9f), radius = 1.8.dp.toPx(), center = Offset(w * 0.22f, h * 0.34f))
@@ -545,7 +566,7 @@ fun AnimatedThemeSwitch(
                 .background(thumbBg),
         ) {
             AnimatedThemeIcon(
-                isDark = isDark,
+                isDark = previewDark,
                 size = 18.dp,
                 sunColor = Color(0xFFD97706),
                 moonColor = Color(0xFFF6D277),
@@ -556,7 +577,7 @@ fun AnimatedThemeSwitch(
 
 /**
  * Tactile animated AD <-> BS pill switch matching AnimatedThemeSwitch's exact 62dp x 34dp shape,
- * bouncy spring thumb, and Light/Dark contrast styling.
+ * bouncy spring thumb, and smooth touch-drag + tap interaction.
  */
 @Composable
 fun AnimatedCalendarSwitch(
@@ -569,30 +590,28 @@ fun AnimatedCalendarSwitch(
     val trackWidth = 62.dp
     val trackHeight = 34.dp
     val thumbSize = 26.dp
+    val travelDp = trackWidth - thumbSize - 8.dp
+    val travelPx = with(LocalDensity.current) { travelDp.toPx() }
 
-    val thumbOffset by animateDpAsState(
-        targetValue = if (isBs) trackWidth - thumbSize - 4.dp else 4.dp,
+    val currentIsBs by rememberUpdatedState(isBs)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+
+    val settledFraction by animateFloatAsState(
+        targetValue = if (isBs) 1f else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = 340f,
         ),
-        label = "calThumbOffset",
+        label = "calThumbFraction",
     )
-    val trackColor by animateColorAsState(
-        targetValue = if (isBs) hk.settledSoft else hk.crimsonSoft,
-        animationSpec = tween(320, easing = FastOutSlowInEasing),
-        label = "calTrackColor",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isBs) hk.settled.copy(alpha = 0.55f) else hk.crimson.copy(alpha = 0.55f),
-        animationSpec = tween(320, easing = FastOutSlowInEasing),
-        label = "calBorderColor",
-    )
-    val thumbBg by animateColorAsState(
-        targetValue = if (isBs) hk.settled else hk.crimson,
-        animationSpec = tween(320, easing = FastOutSlowInEasing),
-        label = "calThumbBg",
-    )
+    val fraction = (dragFraction ?: settledFraction).coerceIn(0f, 1f)
+    val thumbOffset = 4.dp + travelDp * fraction
+
+    val trackColor = lerp(hk.crimsonSoft, hk.settledSoft, fraction)
+    val borderColor = lerp(hk.crimson.copy(alpha = 0.55f), hk.settled.copy(alpha = 0.55f), fraction)
+    val thumbBg = lerp(hk.crimson, hk.settled, fraction)
+    val previewBs = fraction >= 0.5f
 
     val interactionSource = remember { MutableInteractionSource() }
     Box(
@@ -604,6 +623,32 @@ fun AnimatedCalendarSwitch(
             .semantics {
                 contentDescription = if (isBs) "Switch calendar to AD" else "Switch calendar to BS"
             }
+            .pointerInput(travelPx) {
+                var runningFraction = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        runningFraction = if (currentIsBs) 1f else 0f
+                        dragFraction = runningFraction
+                    },
+                    onDragCancel = {
+                        dragFraction = null
+                    },
+                    onDragEnd = {
+                        val targetBs = runningFraction >= 0.5f
+                        dragFraction = null
+                        if (targetBs != currentIsBs) {
+                            currentOnSelect(if (targetBs) CalendarSystem.BS else CalendarSystem.AD)
+                        }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        if (travelPx > 0f) {
+                            runningFraction = (runningFraction + dragAmount / travelPx).coerceIn(0f, 1f)
+                            dragFraction = runningFraction
+                        }
+                    },
+                )
+            }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -613,7 +658,7 @@ fun AnimatedCalendarSwitch(
                 },
             ),
     ) {
-        // Inactive side label stays subtly visible in the opposite end of the pill
+        // Inactive side label fades smoothly as the thumb glides across
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -625,13 +670,13 @@ fun AnimatedCalendarSwitch(
                 text = "AD",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = if (isBs) hk.settledText.copy(alpha = 0.65f) else Color.Transparent,
+                color = hk.settledText.copy(alpha = (fraction * 0.7f).coerceIn(0f, 0.7f)),
             )
             Text(
                 text = "BS",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = if (!isBs) hk.crimsonText.copy(alpha = 0.65f) else Color.Transparent,
+                color = hk.crimsonText.copy(alpha = ((1f - fraction) * 0.7f).coerceIn(0f, 0.7f)),
             )
         }
 
@@ -646,7 +691,7 @@ fun AnimatedCalendarSwitch(
                 .background(thumbBg),
         ) {
             Text(
-                text = if (isBs) "BS" else "AD",
+                text = if (previewBs) "BS" else "AD",
                 fontSize = 10.sp,
                 lineHeight = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
