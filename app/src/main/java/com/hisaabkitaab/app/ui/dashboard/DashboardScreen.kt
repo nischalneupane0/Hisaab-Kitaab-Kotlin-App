@@ -72,6 +72,7 @@ import com.hisaabkitaab.app.push.HisaabPushManager
 import com.hisaabkitaab.app.ui.components.AnimatedCalendarSwitch
 import com.hisaabkitaab.app.ui.components.AnimatedThemeIcon
 import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
+import com.hisaabkitaab.app.ui.components.CoverCropDialog
 import com.hisaabkitaab.app.ui.components.DashboardGroupCardSkeleton
 import com.hisaabkitaab.app.ui.components.LoadMoreShimmerCard
 import com.hisaabkitaab.app.ui.components.LocalToastController
@@ -601,16 +602,8 @@ fun DashboardScreen(
                             unselectedTextColor = hk.inkPrimary,
                         ),
                     )
-                }
 
-                // Bottom Actions Section (Check for Updates above the divider line, Sign Out below)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                    // Check for Updates Option directly below Share App
                     NavigationDrawerItem(
                         icon = {
                             if (checkingUpdate) {
@@ -673,6 +666,16 @@ fun DashboardScreen(
                             unselectedTextColor = hk.inkPrimary,
                         ),
                     )
+                }
+
+                // Bottom Sign Out Section
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
                     NavigationDrawerItem(
                         icon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
@@ -1920,13 +1923,14 @@ private fun CreateGroupDialog(
     var description by remember { mutableStateOf("") }
     var currencyCode by remember { mutableStateOf("NPR") }
     var autoConfirm by remember { mutableStateOf(false) }
-    var coverUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var croppedCoverBytes by remember { mutableStateOf<ByteArray?>(null) }
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri -> if (uri != null) coverUri = uri }
+    ) { uri -> if (uri != null) pendingCropUri = uri }
 
     AlertDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
@@ -1936,6 +1940,18 @@ private fun CreateGroupDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (error != null) {
                     Text(error!!, color = hk.crimsonText, fontSize = 12.sp)
+                }
+                if (croppedCoverBytes != null) {
+                    AsyncImage(
+                        model = croppedCoverBytes,
+                        contentDescription = "Selected cover preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, hk.border, RoundedCornerShape(12.dp)),
+                    )
                 }
                 OutlinedButton(
                     onClick = {
@@ -1947,7 +1963,7 @@ private fun CreateGroupDialog(
                     Icon(Icons.Rounded.Image, null, tint = hk.crimsonText, modifier = Modifier.size(HisaabSizes.iconButton))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (coverUri != null) "Cover Photo Selected (Tap to Change)" else "Add Cover Photo (Optional)",
+                        if (croppedCoverBytes != null) "Change Cover Photo" else "Add Cover Photo (Optional)",
                         color = hk.inkPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -2008,11 +2024,10 @@ private fun CreateGroupDialog(
                                 currencyCode = currencyCode,
                                 autoConfirmSettlements = autoConfirm,
                             )
-                            val uri = coverUri
-                            if (uri != null) {
+                            val bytes = croppedCoverBytes
+                            if (bytes != null) {
                                 runCatching {
-                                    val bytes = compressCoverUri(context, uri)
-                                    if (bytes != null) api.uploadGroupCover(res.group.id, bytes, "image/jpeg")
+                                    api.uploadGroupCover(res.group.id, bytes, "image/jpeg")
                                 }
                             }
                             onCreated(res.group.id)
@@ -2033,6 +2048,19 @@ private fun CreateGroupDialog(
             }
         },
     )
+
+    val cropUri = pendingCropUri
+    if (cropUri != null) {
+        CoverCropDialog(
+            imageUri = cropUri,
+            confirmLabel = "Use Cover",
+            onDismiss = { pendingCropUri = null },
+            onCropped = { bytes ->
+                croppedCoverBytes = bytes
+                pendingCropUri = null
+            },
+        )
+    }
 }
 
 suspend fun compressCoverUri(context: android.content.Context, uri: Uri): ByteArray? =

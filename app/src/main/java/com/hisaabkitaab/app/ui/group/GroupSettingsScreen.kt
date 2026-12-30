@@ -1,5 +1,6 @@
 package com.hisaabkitaab.app.ui.group
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,10 +40,10 @@ import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.model.GroupDetailResponse
 import com.hisaabkitaab.app.data.model.SettlementDto
 import com.hisaabkitaab.app.data.remote.ApiClient
+import com.hisaabkitaab.app.ui.components.CoverCropDialog
 import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.OfflineModeBanner
 import com.hisaabkitaab.app.ui.components.ToastKind
-import com.hisaabkitaab.app.ui.dashboard.compressCoverUri
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import com.hisaabkitaab.app.ui.theme.LocalIsOnline
@@ -78,6 +79,8 @@ fun GroupSettingsScreen(
     var saving by remember { mutableStateOf(false) }
     var uploadingCover by remember { mutableStateOf(false) }
     var removingCover by remember { mutableStateOf(false) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var removeCoverConfirmOpen by remember { mutableStateOf(false) }
     var leaveConfirmOpen by remember { mutableStateOf(false) }
     var leavingGroup by remember { mutableStateOf(false) }
     var deleteConfirmOpen by remember { mutableStateOf(false) }
@@ -141,15 +144,17 @@ fun GroupSettingsScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         if (!requireOnline("change the cover photo")) return@rememberLauncherForActivityResult
+        pendingCropUri = uri
+    }
+
+    fun uploadCroppedCover(bytes: ByteArray) {
+        if (!requireOnline("change the cover photo")) return
         uploadingCover = true
         scope.launch {
             try {
-                val bytes = compressCoverUri(context, uri)
-                if (bytes != null) {
-                    api.uploadGroupCover(groupId, bytes, "image/jpeg")
-                    toast.show("Cover photo updated!", "Everyone in the group can now see it.", ToastKind.SUCCESS)
-                    refreshGroup()
-                }
+                api.uploadGroupCover(groupId, bytes, "image/jpeg")
+                toast.show("Cover photo updated!", "Everyone in the group can now see it.", ToastKind.SUCCESS)
+                refreshGroup()
             } catch (e: Exception) {
                 toast.show("Could not upload cover", e.message ?: "Please try again.", ToastKind.ERROR)
             } finally {
@@ -498,22 +503,8 @@ fun GroupSettingsScreen(
                             OutlinedButton(
                                 enabled = !busy,
                                 onClick = {
-                                    if (!requireOnline("remove the cover photo")) return@OutlinedButton
-                                    removingCover = true
-                                    scope.launch {
-                                        try {
-                                            api.deleteGroupCover(groupId)
-                                            toast.show("Cover photo removed", kind = ToastKind.INFO)
-                                            refreshGroup()
-                                        } catch (e: Exception) {
-                                            toast.show(
-                                                "Could not remove cover",
-                                                e.message ?: "Please try again.",
-                                                ToastKind.ERROR,
-                                            )
-                                        } finally {
-                                            removingCover = false
-                                        }
+                                    if (requireOnline("remove the cover photo")) {
+                                        removeCoverConfirmOpen = true
                                     }
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -920,6 +911,66 @@ fun GroupSettingsScreen(
 
             Spacer(Modifier.height(10.dp))
         }
+    }
+
+    val cropUri = pendingCropUri
+    if (cropUri != null) {
+        CoverCropDialog(
+            imageUri = cropUri,
+            confirmLabel = "Upload Cover",
+            onDismiss = { pendingCropUri = null },
+            onCropped = { bytes ->
+                pendingCropUri = null
+                uploadCroppedCover(bytes)
+            },
+        )
+    }
+
+    if (removeCoverConfirmOpen && group != null) {
+        AlertDialog(
+            onDismissRequest = { if (!removingCover) removeCoverConfirmOpen = false },
+            containerColor = hk.card,
+            title = { Text("Remove cover photo?", fontWeight = FontWeight.Bold, color = hk.inkPrimary) },
+            text = {
+                Text(
+                    "Are you sure you want to remove the cover photo for \"${group.name}\"? The group will return to the default banner.",
+                    color = hk.inkSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !removingCover,
+                    colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp),
+                    onClick = {
+                        removingCover = true
+                        scope.launch {
+                            try {
+                                api.deleteGroupCover(groupId)
+                                removeCoverConfirmOpen = false
+                                toast.show("Cover photo removed", kind = ToastKind.INFO)
+                                refreshGroup()
+                            } catch (e: Exception) {
+                                toast.show(
+                                    "Could not remove cover",
+                                    e.message ?: "Please try again.",
+                                    ToastKind.ERROR,
+                                )
+                            } finally {
+                                removingCover = false
+                            }
+                        }
+                    },
+                ) { Text(if (removingCover) "Removing..." else "Remove", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(enabled = !removingCover, onClick = { removeCoverConfirmOpen = false }) {
+                    Text("Cancel", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
+                }
+            },
+        )
     }
 
     if (leaveConfirmOpen && group != null) {
