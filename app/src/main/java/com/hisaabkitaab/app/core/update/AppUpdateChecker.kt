@@ -1,14 +1,25 @@
 package com.hisaabkitaab.app.core.update
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.runtime.Immutable
+import androidx.core.content.FileProvider
 import com.hisaabkitaab.app.BuildConfig
 import com.hisaabkitaab.app.HisaabKitaabApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 
 @Immutable
@@ -54,6 +65,7 @@ object AppUpdateChecker {
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO/releases/latest"
     private const val RELEASES_LIST_API = "https://api.github.com/repos/$REPO/releases?per_page=1"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO/releases/latest"
+    private const val UPDATES_CACHE_DIR = "updates"
 
     /**
      * Checks GitHub Releases for a newer version than [currentVersion].
@@ -102,6 +114,136 @@ object AppUpdateChecker {
                 isOffline = false,
                 message = "Couldn't check for updates right now. Please try again shortly.",
             )
+        }
+    }
+
+    /**
+     * Streams the signed APK directly into app cache (`cacheDir/updates/`) with real-time progress
+     * and clean cancellation support so the user can update entirely in-app.
+     */
+    suspend fun downloadUpdateApk(
+        context: Context,
+        httpClient: OkHttpClient,
+        info: AppUpdateInfo,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
+        val downloadUrl = info.apkDownloadUrl
+            ?: throw IOException("Release APK download link is missing.")
+
+        val updatesDir = File(context.cacheDir, UPDATES_CACHE_DIR).apply { mkdirs() }
+        val safeName = (info.apkFileName?.takeIf { it.endsWith(".apk", ignoreCase = true) }
+            ?: "Hisaab-Kitaab-v${info.latestVersion}.apk")
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+        val targetFile = File(updatesDir, safeName)
+        val tempFile = File(updatesDir, "$safeName.part")
+
+        // Remove stale APK files from previous updates to keep cache lean
+        updatesDir.listFiles()?.forEach { existing ->
+            if (existing.name != targetFile.name) {
+                existing.delete()
+            }
+        }
+
+        // Reuse already-downloaded APK if exact expected size already matches
+        val expectedSize = info.apkSizeBytes ?: -1L
+        if (expectedSize > 0L && targetFile.exists() && targetFile.length() == expectedSize) {
+            withContext(Dispatchers.Main) { onProgress(expectedSize, expectedSize) }
+            return@withContext targetFile
+        }
+        if (targetFile.exists()) targetFile.delete()
+        if (tempFile.exists()) tempFile.delete()
+
+        val request = Request.Builder()
+            .url(downloadUrl)
+            .header("User-Agent", "HisaabKitaab-Android/${BuildConfig.VERSION_NAME}")
+            .header("Accept", "application/octet-stream")
+            .build()
+
+        val call = httpClient.newCall(request)
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("Download failed (HTTP ${response.code}).")
+                }
+                val body = response.body ?: throw IOException("Empty APK download response.")
+                val contentLength = body.contentLength().takeIf { it > 0L } ?: expectedSize
+
+                body.byteStream().use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var downloaded = 0L
+                        var lastEmitMs = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitMs >= 80L || (contentLength > 0L && downloaded >= contentLength)) {
+                                lastEmitMs = now
+                                val snapshotDownloaded = downloaded
+                                withContext(Dispatchers.Main) {
+                                    onProgress(snapshotDownloaded, contentLength)
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+            }
+
+            if (tempFile.length() <= 0L) {
+                throw IOException("Downloaded APK file was empty.")
+            }
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            val finalSize = targetFile.length()
+            withContext(Dispatchers.Main) { onProgress(finalSize, finalSize) }
+            targetFile
+        } catch (e: CancellationException) {
+            call.cancel()
+            tempFile.delete()
+            throw e
+        } catch (e: Exception) {
+            call.cancel()
+            tempFile.delete()
+            throw e
+        }
+    }
+
+    fun canInstallPackages(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
+    }
+
+    fun createUnknownSourcesSettingsIntent(context: Context): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            )
+        } else {
+            Intent(Settings.ACTION_SECURITY_SETTINGS)
+        }
+    }
+
+    fun createInstallApkIntent(context: Context, apkFile: File): Intent {
+        val apkUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile,
+        )
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
 

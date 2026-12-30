@@ -80,10 +80,14 @@ import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.JetBrainsMonoFamily
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import com.hisaabkitaab.app.ui.theme.LocalIsOnline
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -138,14 +142,110 @@ fun DashboardScreen(
     var updateDialogInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var didAutoCheckUpdate by remember { mutableStateOf(false) }
 
-    fun openExternalUrl(url: String) {
+    // In-app update download & install state
+    var updateDownloading by remember { mutableStateOf(false) }
+    var updateDownloadedBytes by remember { mutableLongStateOf(0L) }
+    var updateTotalBytes by remember { mutableLongStateOf(-1L) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var updateDownloadError by remember { mutableStateOf<String?>(null) }
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+
+    fun launchApkInstaller(apkFile: File) {
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
+            val installIntent = AppUpdateChecker.createInstallApkIntent(context, apkFile)
+            context.startActivity(installIntent)
         }.onFailure {
-            toast.show("Unable to open link", "Please visit GitHub Releases in your browser.", ToastKind.ERROR)
+            toast.show(
+                title = "Could not start installer",
+                body = "Please allow installing unknown apps for Hisaab Kitaab and tap Install again.",
+                kind = ToastKind.ERROR,
+            )
+        }
+    }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val readyFile = downloadedApkFile
+        if (readyFile != null && readyFile.exists() && AppUpdateChecker.canInstallPackages(context)) {
+            launchApkInstaller(readyFile)
+        }
+    }
+
+    fun requestInstallApk(apkFile: File) {
+        if (!apkFile.exists()) {
+            updateDownloadError = "Downloaded file is missing. Tap Retry to download again."
+            downloadedApkFile = null
+            return
+        }
+        if (AppUpdateChecker.canInstallPackages(context)) {
+            launchApkInstaller(apkFile)
+        } else {
+            toast.show(
+                title = "Allow app installs",
+                body = "Enable 'Allow from this source' for Hisaab Kitaab to complete the update.",
+                kind = ToastKind.INFO,
+            )
+            runCatching {
+                unknownSourcesLauncher.launch(AppUpdateChecker.createUnknownSourcesSettingsIntent(context))
+            }.onFailure {
+                launchApkInstaller(apkFile)
+            }
+        }
+    }
+
+    fun cancelUpdateDialog() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        updateDownloading = false
+        updateDownloadError = null
+        updateDialogInfo = null
+    }
+
+    fun startInAppUpdateDownload(info: AppUpdateInfo) {
+        if (!isOnline) {
+            toast.show(
+                title = "No internet connection",
+                body = "Connect to the internet to download the update.",
+                kind = ToastKind.ERROR,
+            )
+            return
+        }
+        if (info.apkDownloadUrl.isNullOrBlank()) {
+            updateDownloadError = "No APK installer found on this GitHub release."
+            return
+        }
+        updateDownloadJob?.cancel()
+        updateDownloading = true
+        updateDownloadError = null
+        downloadedApkFile = null
+        updateDownloadedBytes = 0L
+        updateTotalBytes = info.apkSizeBytes ?: -1L
+
+        updateDownloadJob = scope.launch {
+            try {
+                val apkFile = AppUpdateChecker.downloadUpdateApk(
+                    context = context,
+                    httpClient = api.httpClient,
+                    info = info,
+                    onProgress = { downloaded, total ->
+                        updateDownloadedBytes = downloaded
+                        updateTotalBytes = total
+                    },
+                )
+                downloadedApkFile = apkFile
+                updateDownloading = false
+            } catch (_: CancellationException) {
+                updateDownloading = false
+            } catch (e: IOException) {
+                updateDownloading = false
+                updateDownloadError = "Download interrupted. Check your internet connection and try again."
+            } catch (e: Exception) {
+                updateDownloading = false
+                updateDownloadError = e.message?.takeIf { it.isNotBlank() } ?: "Update download failed."
+            } finally {
+                updateDownloadJob = null
+            }
         }
     }
 
@@ -168,12 +268,14 @@ fun DashboardScreen(
                         if (info.isUpdateAvailable) {
                             availableUpdate = info
                             drawerState.close()
+                            updateDownloadError = null
+                            downloadedApkFile = null
                             updateDialogInfo = info
                         } else {
                             availableUpdate = null
                             toast.show(
                                 title = "You're up to date",
-                                body = "Hisaab Kitaab v${info.currentVersion} is the latest version.",
+                                body = "Hisaab Kitaab v${info.currentVersion} is the latest release.",
                                 kind = ToastKind.SUCCESS,
                             )
                         }
@@ -1045,6 +1147,7 @@ fun DashboardScreen(
 
     updateDialogInfo?.let { info ->
         val sizeText = remember(info.apkSizeBytes) { AppUpdateChecker.formatSizeMb(info.apkSizeBytes) }
+        val readyFile = downloadedApkFile?.takeIf { it.exists() }
         val cleanNotes = remember(info.releaseNotes) {
             info.releaseNotes
                 .lineSequence()
@@ -1053,8 +1156,17 @@ fun DashboardScreen(
                 .joinToString("\n")
                 .ifBlank { "Bug fixes, smoother UI transitions, and performance improvements." }
         }
+        val progressFraction = if (updateTotalBytes > 0L) {
+            (updateDownloadedBytes.toFloat() / updateTotalBytes.toFloat()).coerceIn(0f, 1f)
+        } else null
+        val progressPct = progressFraction?.let { (it * 100f).toInt() }
+        val downloadedLabel = AppUpdateChecker.formatSizeMb(updateDownloadedBytes) ?: "0.0 MB"
+        val totalLabel = AppUpdateChecker.formatSizeMb(updateTotalBytes.takeIf { it > 0L }) ?: sizeText
+
         AlertDialog(
-            onDismissRequest = { updateDialogInfo = null },
+            onDismissRequest = {
+                if (!updateDownloading) cancelUpdateDialog()
+            },
             containerColor = hk.card,
             icon = {
                 Box(
@@ -1062,19 +1174,28 @@ fun DashboardScreen(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(hk.settledSoft),
+                        .background(if (updateDownloadError != null) hk.crimsonSoft else hk.settledSoft),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.SystemUpdate,
+                        imageVector = when {
+                            updateDownloadError != null -> Icons.Rounded.ErrorOutline
+                            readyFile != null -> Icons.Rounded.CheckCircle
+                            updateDownloading -> Icons.Rounded.Downloading
+                            else -> Icons.Rounded.SystemUpdate
+                        },
                         contentDescription = null,
-                        tint = hk.settledText,
+                        tint = if (updateDownloadError != null) hk.crimsonText else hk.settledText,
                         modifier = Modifier.size(24.dp),
                     )
                 }
             },
             title = {
                 Text(
-                    text = "Update Available",
+                    text = when {
+                        readyFile != null -> "Ready to Install"
+                        updateDownloading -> "Downloading Update..."
+                        else -> "Update App?"
+                    },
                     fontWeight = FontWeight.ExtraBold,
                     color = hk.inkPrimary,
                 )
@@ -1119,65 +1240,155 @@ fun DashboardScreen(
                         }
                     }
 
-                    Text(
-                        text = "What's new",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = hk.inkPrimary,
-                    )
-                    Surface(
-                        color = hk.cardAlt,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 190.dp)
-                            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
-                    ) {
-                        Text(
-                            text = cleanNotes,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            color = hk.inkSecondary,
-                            modifier = Modifier
-                                .verticalScroll(rememberScrollState())
-                                .padding(12.dp),
-                        )
+                    when {
+                        updateDownloading -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (progressFraction != null) {
+                                    LinearProgressIndicator(
+                                        progress = { progressFraction },
+                                        color = hk.settled,
+                                        trackColor = hk.border.copy(alpha = 0.45f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(999.dp)),
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        color = hk.settled,
+                                        trackColor = hk.border.copy(alpha = 0.45f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(999.dp)),
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = if (totalLabel != null) "$downloadedLabel / $totalLabel" else downloadedLabel,
+                                        fontSize = 12.sp,
+                                        color = hk.inkSecondary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    if (progressPct != null) {
+                                        Text(
+                                            text = "$progressPct%",
+                                            fontSize = 12.sp,
+                                            color = hk.settledText,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        readyFile != null -> {
+                            Text(
+                                text = "Hisaab Kitaab v${info.latestVersion} has been downloaded inside the app. Tap Install to update without losing your data or sign-in.",
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                color = hk.inkSecondary,
+                            )
+                        }
+
+                        else -> {
+                            if (updateDownloadError != null) {
+                                Surface(
+                                    color = hk.crimsonSoft,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, hk.crimson.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                                ) {
+                                    Text(
+                                        text = updateDownloadError!!,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = hk.crimsonText,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "What's new",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = hk.inkPrimary,
+                            )
+                            Surface(
+                                color = hk.cardAlt,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 185.dp)
+                                    .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
+                            ) {
+                                Text(
+                                    text = cleanNotes,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    color = hk.inkSecondary,
+                                    modifier = Modifier
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(12.dp),
+                                )
+                            }
+                        }
                     }
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        updateDialogInfo = null
-                        openExternalUrl(info.apkDownloadUrl ?: info.releasePageUrl)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = hk.settled,
-                        contentColor = Color.White,
-                    ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Download APK", fontWeight = FontWeight.Bold)
+                when {
+                    updateDownloading -> Unit
+                    readyFile != null -> {
+                        Button(
+                            onClick = { requestInstallApk(readyFile) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = hk.settled,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.InstallMobile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Install", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    else -> {
+                        Button(
+                            onClick = { startInAppUpdateDownload(info) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = hk.settled,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (updateDownloadError != null) "Retry Update" else "Update",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(
-                        onClick = {
-                            updateDialogInfo = null
-                            openExternalUrl(info.releasePageUrl)
-                        },
-                    ) {
-                        Text("GitHub", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
-                    }
-                    TextButton(onClick = { updateDialogInfo = null }) {
-                        Text("Later", color = hk.inkMuted)
-                    }
+                TextButton(onClick = { cancelUpdateDialog() }) {
+                    Text(
+                        text = "Cancel",
+                        color = hk.inkSecondary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             },
         )
