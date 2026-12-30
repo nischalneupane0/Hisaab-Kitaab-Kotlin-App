@@ -4,9 +4,14 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -41,9 +46,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -287,7 +294,7 @@ fun MemberAvatar(
             ImageRequest.Builder(context)
                 .data(avatarUrl)
                 .size(px, px)
-                .crossfade(100)
+                .crossfade(false)
                 .memoryCacheKey("${avatarUrl}_$px")
                 .build()
         }
@@ -298,6 +305,7 @@ fun MemberAvatar(
             modifier = Modifier
                 .size(size)
                 .clip(CircleShape)
+                .background(hk.cardAlt)
                 .border(1.5.dp, ring, CircleShape),
         )
     } else {
@@ -540,6 +548,206 @@ fun AnimatedThemeSwitch(
                 size = 18.dp,
                 sunColor = Color(0xFFD97706),
                 moonColor = Color(0xFFF6D277),
+            )
+        }
+    }
+}
+
+/**
+ * Single-clock GPU-friendly shimmer brush that smoothly pulses across skeleton placeholders.
+ * Uses one shared animation clock per container so even older phones stay locked at 60fps.
+ */
+@Composable
+fun rememberShimmerBrush(): Brush {
+    val hk = LocalHisaabColors.current
+    val base = if (hk.isDark) Color(0xFF282022) else Color(0xFFEBE2D3)
+    val highlight = if (hk.isDark) Color(0xFF3D3135) else Color(0xFFF9F4EA)
+    val transition = rememberInfiniteTransition(label = "hkShimmer")
+    val translate by transition.animateFloat(
+        initialValue = -320f,
+        targetValue = 960f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "hkShimmerOffset",
+    )
+    return Brush.linearGradient(
+        colors = listOf(base, highlight, base),
+        start = Offset(translate, 0f),
+        end = Offset(translate + 320f, 180f),
+    )
+}
+
+@Composable
+fun ShimmerBox(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(10.dp),
+    brush: Brush = rememberShimmerBrush(),
+) {
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(brush),
+    )
+}
+
+/**
+ * Smooth shimmer skeleton matching the Dashboard group cards while initial data loads.
+ */
+@Composable
+fun DashboardGroupCardSkeleton(
+    brush: Brush,
+    modifier: Modifier = Modifier,
+) {
+    val hk = LocalHisaabColors.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(hk.card)
+            .border(1.dp, hk.border.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ShimmerBox(Modifier.width(156.dp).height(16.dp), brush = brush)
+                ShimmerBox(Modifier.width(104.dp).height(11.dp), brush = brush)
+            }
+            ShimmerBox(Modifier.width(44.dp).height(22.dp), shape = RoundedCornerShape(999.dp), brush = brush)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ShimmerBox(Modifier.width(74.dp).height(10.dp), brush = brush)
+                ShimmerBox(Modifier.width(126.dp).height(22.dp), brush = brush)
+            }
+            ShimmerBox(Modifier.width(56.dp).height(18.dp), shape = RoundedCornerShape(999.dp), brush = brush)
+        }
+    }
+}
+
+/**
+ * Full-screen shimmer skeleton matching GroupDetailScreen layout while opening an uncached group.
+ */
+@Composable
+fun GroupDetailSkeleton(modifier: Modifier = Modifier) {
+    val hk = LocalHisaabColors.current
+    val brush = rememberShimmerBrush()
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // Header skeleton
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                .background(hk.card)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            ShimmerBox(Modifier.fillMaxWidth().height(116.dp), shape = RoundedCornerShape(16.dp), brush = brush)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ShimmerBox(Modifier.width(190.dp).height(22.dp), brush = brush)
+                ShimmerBox(Modifier.width(130.dp).height(12.dp), brush = brush)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShimmerBox(Modifier.weight(1f).height(42.dp), shape = RoundedCornerShape(12.dp), brush = brush)
+                ShimmerBox(Modifier.weight(1f).height(42.dp), shape = RoundedCornerShape(12.dp), brush = brush)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                ShimmerBox(Modifier.width(110.dp).height(13.dp), brush = brush)
+                ShimmerBox(Modifier.width(140.dp).height(15.dp), brush = brush)
+            }
+        }
+
+        // Settlement plan skeleton
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 14.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(hk.card)
+                .border(1.dp, hk.border.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                ShimmerBox(Modifier.width(170.dp).height(16.dp), brush = brush)
+                ShimmerBox(Modifier.width(72.dp).height(22.dp), shape = RoundedCornerShape(999.dp), brush = brush)
+            }
+            ShimmerBox(Modifier.fillMaxWidth().height(38.dp), shape = RoundedCornerShape(12.dp), brush = brush)
+            ShimmerBox(Modifier.fillMaxWidth().height(68.dp), shape = RoundedCornerShape(14.dp), brush = brush)
+        }
+
+        // Expense card skeletons
+        repeat(2) {
+            LoadMoreShimmerCard(
+                label = null,
+                brush = brush,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Compact shimmer card displayed at the bottom of Expenses, Settlements, Activity, or Notifications
+ * while smoothly loading the next batch as the user scrolls.
+ */
+@Composable
+fun LoadMoreShimmerCard(
+    label: String? = "Loading more...",
+    brush: Brush = rememberShimmerBrush(),
+    modifier: Modifier = Modifier,
+) {
+    val hk = LocalHisaabColors.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(hk.card)
+            .border(1.dp, hk.border.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ShimmerBox(Modifier.size(40.dp), shape = RoundedCornerShape(12.dp), brush = brush)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ShimmerBox(Modifier.fillMaxWidth(0.65f).height(14.dp), brush = brush)
+                ShimmerBox(Modifier.fillMaxWidth(0.42f).height(10.dp), brush = brush)
+            }
+            ShimmerBox(Modifier.width(68.dp).height(16.dp), brush = brush)
+        }
+        if (!label.isNullOrBlank()) {
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = hk.inkMuted,
             )
         }
     }

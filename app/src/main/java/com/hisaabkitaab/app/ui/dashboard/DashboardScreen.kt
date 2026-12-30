@@ -57,10 +57,14 @@ import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.push.HisaabPushManager
 import com.hisaabkitaab.app.ui.components.AnimatedThemeIcon
 import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
+import com.hisaabkitaab.app.ui.components.DashboardGroupCardSkeleton
+import com.hisaabkitaab.app.ui.components.LoadMoreShimmerCard
 import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.MemberAvatar
 import com.hisaabkitaab.app.ui.components.OfflineModeBanner
 import com.hisaabkitaab.app.ui.components.ToastKind
+import com.hisaabkitaab.app.ui.components.rememberShimmerBrush
+import kotlinx.coroutines.delay
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.JetBrainsMonoFamily
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
@@ -520,7 +524,6 @@ fun DashboardScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
                         .clip(RoundedCornerShape(24.dp))
                         .background(
                             Brush.linearGradient(
@@ -673,7 +676,16 @@ fun DashboardScreen(
                 }
             }
 
-            if (!loading && groups.isEmpty()) {
+            if (loading && groups.isEmpty()) {
+                item(key = "groups_skeleton", contentType = "skeleton") {
+                    val shimmerBrush = rememberShimmerBrush()
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        repeat(3) {
+                            DashboardGroupCardSkeleton(brush = shimmerBrush)
+                        }
+                    }
+                }
+            } else if (!loading && groups.isEmpty()) {
                 item {
                     Surface(
                         color = hk.card,
@@ -715,7 +727,6 @@ fun DashboardScreen(
                     group = g,
                     coverUrl = api.resolveAssetUrl(g.coverUrl),
                     onClick = { onOpenGroup(g.id, null, null, null) },
-                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -768,12 +779,34 @@ fun DashboardScreen(
                         modifier = Modifier.padding(vertical = 28.dp),
                     )
                 } else {
+                    var visibleNotifCount by remember(notifSheetOpen) { mutableIntStateOf(15) }
+                    val notifListState = rememberLazyListState()
+                    val visibleNotifications = remember(notifications, visibleNotifCount) {
+                        notifications.take(visibleNotifCount)
+                    }
+                    val hasMoreNotifs = notifications.size > visibleNotifCount
+                    val nearNotifEnd by remember(notifListState, hasMoreNotifs) {
+                        derivedStateOf {
+                            if (!hasMoreNotifs) return@derivedStateOf false
+                            val info = notifListState.layoutInfo
+                            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            info.totalItemsCount > 0 && last >= info.totalItemsCount - 3
+                        }
+                    }
+                    LaunchedEffect(nearNotifEnd, visibleNotifCount) {
+                        if (nearNotifEnd && hasMoreNotifs) {
+                            delay(120L)
+                            visibleNotifCount += 15
+                        }
+                    }
+
                     LazyColumn(
+                        state = notifListState,
                         modifier = Modifier.heightIn(max = 420.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 20.dp),
                     ) {
-                        items(notifications, key = { it.id }, contentType = { "notification_card" }) { n ->
+                        items(visibleNotifications, key = { it.id }, contentType = { "notification_card" }) { n ->
                             val actorName = remember(n.id, n.actorName, n.payload) {
                                 n.actorName?.takeIf { it.isNotBlank() }
                                     ?: n.payload["actorName"]?.toString()?.trim('"')?.takeIf { it.isNotBlank() }
@@ -785,12 +818,11 @@ fun DashboardScreen(
                             val notifTime = remember(n.createdAt, calendarSystem) {
                                 NepaliDateConverter.formatDateTime(n.createdAt, calendarSystem)
                             }
-                            Surface(
-                                color = if (n.isRead) hk.card else hk.brassSoft,
-                                shape = RoundedCornerShape(14.dp),
+                            Row(
                                 modifier = Modifier
-                                    .animateItem()
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (n.isRead) hk.card else hk.brassSoft)
                                     .border(1.dp, hk.border.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
                                     .clickable {
                                         if (!n.isRead) onMarkNotificationRead(n.id)
@@ -806,53 +838,55 @@ fun DashboardScreen(
                                             val tab = HisaabPushManager.targetTabForType(n.type)
                                             onOpenGroup(gId, receiptId, tab, expenseId)
                                         }
-                                    },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    MemberAvatar(
-                                        name = actorName ?: n.title,
-                                        avatarUrl = actorAvatar,
-                                        size = 38.dp,
-                                    )
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                                    ) {
-                                        Text(
-                                            text = n.title,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            color = hk.inkPrimary,
-                                        )
-                                        Text(
-                                            text = buildAnnotatedString {
-                                                val name = actorName
-                                                val idx = if (!name.isNullOrBlank()) n.body.indexOf(name) else -1
-                                                if (idx >= 0 && name != null) {
-                                                    append(n.body.substring(0, idx))
-                                                    withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold, color = hk.inkPrimary)) {
-                                                        append(name)
-                                                    }
-                                                    append(n.body.substring(idx + name.length))
-                                                } else {
-                                                    append(n.body)
-                                                }
-                                            },
-                                            fontSize = 12.sp,
-                                            lineHeight = 17.sp,
-                                            color = hk.inkSecondary,
-                                        )
-                                        Text(
-                                            text = notifTime,
-                                            fontSize = 11.sp,
-                                            color = hk.inkMuted,
-                                        )
                                     }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                MemberAvatar(
+                                    name = actorName ?: n.title,
+                                    avatarUrl = actorAvatar,
+                                    size = 38.dp,
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = n.title,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = hk.inkPrimary,
+                                    )
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            val name = actorName
+                                            val idx = if (!name.isNullOrBlank()) n.body.indexOf(name) else -1
+                                            if (idx >= 0 && name != null) {
+                                                append(n.body.substring(0, idx))
+                                                withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold, color = hk.inkPrimary)) {
+                                                    append(name)
+                                                }
+                                                append(n.body.substring(idx + name.length))
+                                            } else {
+                                                append(n.body)
+                                            }
+                                        },
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp,
+                                        color = hk.inkSecondary,
+                                    )
+                                    Text(
+                                        text = notifTime,
+                                        fontSize = 11.sp,
+                                        color = hk.inkMuted,
+                                    )
                                 }
+                            }
+                        }
+                        if (hasMoreNotifs) {
+                            item(key = "notifs_load_more", contentType = "load_more") {
+                                LoadMoreShimmerCard(label = "Loading earlier notifications...")
                             }
                         }
                     }
@@ -958,162 +992,156 @@ private fun GroupCard(
     val settled = group.myNetBalance == 0L
     val positive = group.myNetBalance > 0L
 
-    Surface(
-        color = hk.card,
-        shape = RoundedCornerShape(20.dp),
-        shadowElevation = 1.dp,
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, hk.border, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp))
+            .background(hk.card)
+            .border(1.dp, hk.border, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick),
     ) {
-        Column {
-            if (!coverUrl.isNullOrBlank()) {
-                val context = LocalContext.current
-                val coverRequest = remember(coverUrl) {
-                    ImageRequest.Builder(context)
-                        .data(coverUrl)
-                        .size(900, 340)
-                        .crossfade(160)
-                        .build()
-                }
+        if (!coverUrl.isNullOrBlank()) {
+            val context = LocalContext.current
+            val coverRequest = remember(coverUrl) {
+                ImageRequest.Builder(context)
+                    .data(coverUrl)
+                    .size(900, 340)
+                    .crossfade(false)
+                    .build()
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(112.dp)
+                    .background(hk.cardAlt),
+            ) {
+                AsyncImage(
+                    model = coverRequest,
+                    contentDescription = "${group.name} cover",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(112.dp)
-                        .background(hk.cardAlt),
-                ) {
-                    AsyncImage(
-                        model = coverRequest,
-                        contentDescription = "${group.name} cover",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.45f))
-                                )
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.45f))
                             )
-                    )
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
-                    ) {
-                        Text(
-                            text = group.currencyCode,
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                         )
-                    }
-                }
+                )
+                Text(
+                    text = group.currencyCode,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                )
             }
+        }
 
-            Column(Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(Modifier.weight(1f)) {
+        Column(Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = group.name,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp,
+                        color = hk.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (group.description.isNotBlank()) {
                         Text(
-                            text = group.name,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 16.sp,
-                            color = hk.inkPrimary,
+                            text = group.description,
+                            fontSize = 12.sp,
+                            color = hk.inkMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (group.description.isNotBlank()) {
-                            Text(
-                                text = group.description,
-                                fontSize = 12.sp,
-                                color = hk.inkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    if (coverUrl.isNullOrBlank()) {
-                        Surface(
-                            color = hk.cardAlt,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.border(1.dp, hk.border, RoundedCornerShape(999.dp)),
-                        ) {
-                            Text(
-                                text = group.currencyCode,
-                                color = hk.crimsonText,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                            )
-                        }
                     }
                 }
+                if (coverUrl.isNullOrBlank()) {
+                    Text(
+                        text = group.currencyCode,
+                        color = hk.crimsonText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(hk.cardAlt)
+                            .border(1.dp, hk.border, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    )
+                }
+            }
 
-                Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(14.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Column {
+                    Text(
+                        text = when {
+                            settled -> "STATUS"
+                            positive -> "YOU ARE OWED"
+                            else -> "YOU OWE"
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = hk.inkMuted,
+                    )
+                    if (settled) {
                         Text(
-                            text = when {
-                                settled -> "STATUS"
-                                positive -> "YOU ARE OWED"
-                                else -> "YOU OWE"
-                            },
-                            fontSize = 10.sp,
+                            text = "All settled",
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = hk.inkMuted,
                         )
-                        if (settled) {
-                            Text(
-                                text = "All settled",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = hk.inkMuted,
-                            )
-                        } else {
-                            StyledAmountText(
-                                minor = kotlin.math.abs(group.myNetBalance),
-                                currencyCode = group.currencyCode,
-                                color = if (positive) hk.settledText else hk.crimsonText,
-                                wholeSizeSp = 20f,
-                            )
-                        }
+                    } else {
+                        StyledAmountText(
+                            minor = kotlin.math.abs(group.myNetBalance),
+                            currencyCode = group.currencyCode,
+                            color = if (positive) hk.settledText else hk.crimsonText,
+                            wholeSizeSp = 20f,
+                        )
                     }
+                }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (group.pendingSettlementsCount > 0) {
-                            Surface(color = hk.brassSoft, shape = RoundedCornerShape(999.dp)) {
-                                Text(
-                                    "${group.pendingSettlementsCount} pending",
-                                    color = hk.brassText,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Group, null, tint = hk.inkMuted, modifier = Modifier.size(HisaabSizes.iconInline))
-                            Spacer(Modifier.width(4.dp))
-                            Text("${group.memberCount}", fontSize = 12.sp, color = hk.inkMuted, fontWeight = FontWeight.SemiBold)
-                        }
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = hk.crimsonText, modifier = Modifier.size(HisaabSizes.iconInline))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (group.pendingSettlementsCount > 0) {
+                        Text(
+                            "${group.pendingSettlementsCount} pending",
+                            color = hk.brassText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(hk.brassSoft)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Group, null, tint = hk.inkMuted, modifier = Modifier.size(HisaabSizes.iconInline))
+                        Spacer(Modifier.width(4.dp))
+                        Text("${group.memberCount}", fontSize = 12.sp, color = hk.inkMuted, fontWeight = FontWeight.SemiBold)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = hk.crimsonText, modifier = Modifier.size(HisaabSizes.iconInline))
                 }
             }
         }

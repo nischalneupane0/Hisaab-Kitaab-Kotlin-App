@@ -1,5 +1,6 @@
 package com.hisaabkitaab.app.data.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
@@ -21,6 +22,7 @@ data class AuthConfigResponse(
     val googleClientId: String? = null,
 )
 
+@Immutable
 @Serializable
 data class UserDto(
     val id: String,
@@ -50,6 +52,7 @@ data class WsTicketResponse(
     val expiresInSeconds: Int = 60,
 )
 
+@Immutable
 @Serializable
 data class GroupSummaryDto(
     val id: String,
@@ -76,6 +79,7 @@ data class CreateGroupResponse(
     val inviteCode: String = "",
 )
 
+@Immutable
 @Serializable
 data class GroupMetaDto(
     val id: String,
@@ -88,6 +92,7 @@ data class GroupMetaDto(
     val createdAt: String = "",
 )
 
+@Immutable
 @Serializable
 data class GroupMemberDto(
     val id: String,
@@ -102,6 +107,7 @@ data class GroupMemberDto(
     val joinedAt: String = "",
 )
 
+@Immutable
 @Serializable
 data class DebtTransferDto(
     val fromMemberId: String,
@@ -109,6 +115,7 @@ data class DebtTransferDto(
     val amount: Long,
 )
 
+@Immutable
 @Serializable
 data class GroupInviteDto(
     val code: String,
@@ -118,6 +125,7 @@ data class GroupInviteDto(
     val createdAt: String = "",
 )
 
+@Immutable
 @Serializable
 data class ActivityLogDto(
     val id: String,
@@ -129,6 +137,7 @@ data class ActivityLogDto(
     val createdAt: String,
 )
 
+@Immutable
 @Serializable
 data class GroupDetailResponse(
     val group: GroupMetaDto,
@@ -140,12 +149,14 @@ data class GroupDetailResponse(
     val activityLogs: List<ActivityLogDto> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class ExpensePayerDto(
     val memberId: String,
     val amountPaid: Long,
 )
 
+@Immutable
 @Serializable
 data class ExpenseSplitDto(
     val memberId: String,
@@ -153,6 +164,7 @@ data class ExpenseSplitDto(
     val shareValue: Double? = null,
 )
 
+@Immutable
 @Serializable
 data class ExpenseDto(
     val id: String,
@@ -179,6 +191,7 @@ data class ExpenseWriteResponse(
     val expense: ExpenseDto,
 )
 
+@Immutable
 @Serializable
 data class SettlementDto(
     val id: String,
@@ -250,6 +263,7 @@ data class JoinInviteResponse(
     val claimed: Boolean = false,
 )
 
+@Immutable
 @Serializable
 data class NotificationDto(
     val id: String,

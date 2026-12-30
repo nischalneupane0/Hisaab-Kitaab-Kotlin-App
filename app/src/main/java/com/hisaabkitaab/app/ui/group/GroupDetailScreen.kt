@@ -50,6 +50,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.CurrencyFormatter
 import com.hisaabkitaab.app.core.math.DebtSimplifier
@@ -401,9 +402,7 @@ fun GroupDetailScreen(
         },
     ) { padding ->
         if (loading && detail == null && isOnline) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = hk.crimson)
-            }
+            GroupDetailSkeleton(modifier = Modifier.padding(padding))
             return@Scaffold
         }
 
@@ -489,15 +488,74 @@ fun GroupDetailScreen(
                 .padding(padding),
         ) {
         val listState = rememberLazyListState()
+
+        // Progressive pagination windows so long groups render instantaneously and scroll at locked 60/120fps
+        var visibleExpensesCount by remember(groupId) { mutableIntStateOf(10) }
+        var visibleSettlementsCount by remember(groupId) { mutableIntStateOf(10) }
+        var visibleActivityCount by remember(groupId) { mutableIntStateOf(15) }
+
+        // Reset tab page windows cleanly when switching tabs so tab transitions are instantaneous
+        LaunchedEffect(selectedTab, groupId) {
+            when (selectedTab) {
+                GroupTab.EXPENSES -> if (visibleExpensesCount > 10) visibleExpensesCount = 10
+                GroupTab.SETTLEMENTS -> if (visibleSettlementsCount > 10) visibleSettlementsCount = 10
+                GroupTab.ACTIVITY -> if (visibleActivityCount > 15) visibleActivityCount = 15
+                GroupTab.MEMBERS -> Unit
+            }
+        }
+
+        val visibleExpenses = remember(expenses, visibleExpensesCount) {
+            expenses.take(visibleExpensesCount)
+        }
+        val visibleSettlements = remember(settlements, visibleSettlementsCount) {
+            settlements.take(visibleSettlementsCount)
+        }
+        val visibleActivities = remember(data.activityLogs, visibleActivityCount) {
+            data.activityLogs.take(visibleActivityCount)
+        }
+
+        val hasMoreExpenses = expenses.size > visibleExpensesCount
+        val hasMoreSettlements = settlements.size > visibleSettlementsCount
+        val hasMoreActivity = data.activityLogs.size > visibleActivityCount
+        val hasMoreActiveTab = when (selectedTab) {
+            GroupTab.EXPENSES -> hasMoreExpenses
+            GroupTab.SETTLEMENTS -> hasMoreSettlements
+            GroupTab.ACTIVITY -> hasMoreActivity
+            GroupTab.MEMBERS -> false
+        }
+
+        // Automatically load the next batch smoothly as the user scrolls near the bottom
+        val nearListEnd by remember(listState, hasMoreActiveTab) {
+            derivedStateOf {
+                if (!hasMoreActiveTab) return@derivedStateOf false
+                val info = listState.layoutInfo
+                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 3
+            }
+        }
+
+        LaunchedEffect(nearListEnd, selectedTab, visibleExpensesCount, visibleSettlementsCount, visibleActivityCount) {
+            if (nearListEnd && hasMoreActiveTab) {
+                delay(140L)
+                when (selectedTab) {
+                    GroupTab.EXPENSES -> visibleExpensesCount += 12
+                    GroupTab.SETTLEMENTS -> visibleSettlementsCount += 12
+                    GroupTab.ACTIVITY -> visibleActivityCount += 15
+                    GroupTab.MEMBERS -> Unit
+                }
+            }
+        }
+
         // Smoothly scroll directly to the targeted section when opened from a push/in-app notification
-        LaunchedEffect(detail != null, initialTab, focusNonce, pendingForMe.isNotEmpty()) {
+        LaunchedEffect(detail != null, initialTab, focusNonce, pendingForMe.isNotEmpty(), displayedTransfers.size) {
             if (detail != null && !initialScrollHandled && !initialTab.isNullOrBlank()) {
                 initialScrollHandled = true
                 delay(180L)
+                val planIndex = if (pendingForMe.isNotEmpty()) 2 else 1
+                val tabsIndex = planIndex + 1 + displayedTransfers.size
                 val targetIndex = when (initialTab.lowercase()) {
-                    "plan" -> if (pendingForMe.isNotEmpty()) 2 else 1
-                    "expenses", "members", "settlements", "activity" ->
-                        if (pendingForMe.isNotEmpty()) 3 else 2
+                    "plan" -> planIndex
+                    "expenses", "members", "settlements", "activity" -> tabsIndex
                     else -> 0
                 }
                 if (targetIndex > 0) {
@@ -509,7 +567,7 @@ fun GroupDetailScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Group Header Card with Clean Cover Photo Banner below top bar
             item(key = "group_header", contentType = "header") {
@@ -517,9 +575,7 @@ fun GroupDetailScreen(
                     color = hk.card,
                     shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
                     shadowElevation = 2.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column {
                         if (!coverUrl.isNullOrBlank()) {
@@ -527,7 +583,7 @@ fun GroupDetailScreen(
                                 ImageRequest.Builder(context)
                                     .data(coverUrl)
                                     .size(1080, 560)
-                                    .crossfade(160)
+                                    .crossfade(false)
                                     .build()
                             }
                             AsyncImage(
@@ -769,400 +825,309 @@ fun GroupDetailScreen(
                 }
             }
 
-            // Simplified Settlement Plan Card (Smart Split vs One-Go)
+            // Simplified Settlement Plan Header (Transfers below are individual LazyColumn items for zero jank)
             item(key = "settlement_plan", contentType = "settlement_plan") {
-                Surface(
-                    color = hk.card,
-                    shape = RoundedCornerShape(22.dp),
+                Column(
                     modifier = Modifier
                         .padding(horizontal = 14.dp)
                         .fillMaxWidth()
-                        .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
-                        .border(1.dp, hk.border, RoundedCornerShape(22.dp)),
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(hk.card)
+                        .border(1.dp, hk.border, RoundedCornerShape(22.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Simplified Settlement Plan",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp,
+                                color = hk.inkPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${displayedTransfers.size} ${if (displayedTransfers.size == 1) "transfer" else "transfers"}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = hk.settledText,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(hk.settledSoft)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+
+                        // Full-width segmented toggle with smooth animated selection
+                        val smartBg by animateColorAsState(
+                            targetValue = if (!oneGoMode) hk.crimson else Color.Transparent,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "smartTabBg",
+                        )
+                        val smartFg by animateColorAsState(
+                            targetValue = if (!oneGoMode) Color.White else hk.inkPrimary,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "smartTabFg",
+                        )
+                        val oneGoBg by animateColorAsState(
+                            targetValue = if (oneGoMode) hk.settled else Color.Transparent,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "oneGoTabBg",
+                        )
+                        val oneGoFg by animateColorAsState(
+                            targetValue = if (oneGoMode) Color.White else hk.inkPrimary,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "oneGoTabFg",
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(hk.cardAlt)
+                                .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(smartBg)
+                                    .clickable { oneGoMode = false }
+                                    .padding(vertical = 8.dp),
                             ) {
                                 Text(
-                                    "Simplified Settlement Plan",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 16.sp,
-                                    color = hk.inkPrimary,
-                                    modifier = Modifier.weight(1f),
+                                    "Smart Split",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = smartFg,
                                 )
-                                Surface(
-                                    color = hk.settledSoft,
-                                    shape = RoundedCornerShape(999.dp),
-                                ) {
-                                    Text(
-                                        text = "${displayedTransfers.size} ${if (displayedTransfers.size == 1) "transfer" else "transfers"}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = hk.settledText,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
                             }
-
-                            // Full-width segmented toggle with smooth animated selection
-                            val smartBg by animateColorAsState(
-                                targetValue = if (!oneGoMode) hk.crimson else Color.Transparent,
-                                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                label = "smartTabBg",
-                            )
-                            val smartFg by animateColorAsState(
-                                targetValue = if (!oneGoMode) Color.White else hk.inkPrimary,
-                                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                label = "smartTabFg",
-                            )
-                            val oneGoBg by animateColorAsState(
-                                targetValue = if (oneGoMode) hk.settled else Color.Transparent,
-                                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                label = "oneGoTabBg",
-                            )
-                            val oneGoFg by animateColorAsState(
-                                targetValue = if (oneGoMode) Color.White else hk.inkPrimary,
-                                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                label = "oneGoTabFg",
-                            )
-                            Row(
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(hk.cardAlt)
-                                    .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                                    .padding(4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(oneGoBg)
+                                    .clickable { oneGoMode = true }
+                                    .padding(vertical = 8.dp),
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(smartBg)
-                                        .clickable { oneGoMode = false }
-                                        .padding(vertical = 8.dp),
-                                ) {
-                                    Text(
-                                        "Smart Split",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = smartFg,
-                                    )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(oneGoBg)
-                                        .clickable { oneGoMode = true }
-                                        .padding(vertical = 8.dp),
-                                ) {
-                                    Text(
-                                        "One-Go (1 Pay)",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = oneGoFg,
-                                    )
-                                }
+                                Text(
+                                    "One-Go (1 Pay)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = oneGoFg,
+                                )
                             }
                         }
+                    }
 
-                        // One-Go Collector Selector (smoothly expands & collapses)
-                        AnimatedVisibility(
-                            visible = oneGoMode && displayedTransfers.isNotEmpty(),
-                            enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
-                            exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(150)),
+                    // One-Go Collector Selector (smoothly expands & collapses)
+                    AnimatedVisibility(
+                        visible = oneGoMode && displayedTransfers.isNotEmpty(),
+                        enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140)),
+                    ) {
+                        var collectorMenuOpen by remember { mutableStateOf(false) }
+                        val selectedCollector = oneGoPlan.collectorMemberId?.let { memberMap[it] }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(hk.brassSoft)
+                                .border(1.dp, hk.brass.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            var collectorMenuOpen by remember { mutableStateOf(false) }
-                            val selectedCollector = oneGoPlan.collectorMemberId?.let { memberMap[it] }
-                            Surface(
-                                color = hk.brassSoft,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, hk.brass.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        "Single Receiver (One-Go Collector)",
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 12.sp,
-                                        color = hk.brassText,
-                                    )
-                                    Text(
-                                        "Everyone who owes pays only this one person in full, with no split payments.",
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
-                                        color = hk.inkSecondary,
-                                    )
-                                    Box {
-                                        Surface(
-                                            onClick = { collectorMenuOpen = true },
-                                            color = hk.card,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .border(1.dp, hk.brass.copy(alpha = 0.65f), RoundedCornerShape(12.dp)),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    modifier = Modifier.weight(1f),
-                                                ) {
-                                                    MemberAvatar(
-                                                        name = selectedCollector?.displayName ?: "?",
-                                                        avatarUrl = selectedCollector?.avatarUrl,
-                                                        size = 26.dp,
-                                                        ringColor = hk.brass,
-                                                    )
-                                                    Text(
-                                                        text = buildString {
-                                                            append(selectedCollector?.displayName ?: "Choose receiver")
-                                                            if (selectedCollector?.id == myMemberId) append(" (You)")
-                                                        },
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 13.sp,
-                                                        color = hk.inkPrimary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                                Icon(
-                                                    Icons.Rounded.KeyboardArrowDown,
-                                                    contentDescription = "Choose collector",
-                                                    tint = hk.inkSecondary,
-                                                    modifier = Modifier.size(HisaabSizes.iconButton),
-                                                )
-                                            }
-                                        }
-                                        DropdownMenu(
-                                            expanded = collectorMenuOpen,
-                                            onDismissRequest = { collectorMenuOpen = false },
-                                            containerColor = hk.card,
-                                        ) {
-                                            activeMembers.forEach { m ->
-                                                DropdownMenuItem(
-                                                    leadingIcon = {
-                                                        MemberAvatar(
-                                                            name = m.displayName,
-                                                            avatarUrl = m.avatarUrl,
-                                                            size = 26.dp,
-                                                        )
-                                                    },
-                                                    text = {
-                                                        Text(
-                                                            text = if (m.id == myMemberId) "${m.displayName} (You)" else m.displayName,
-                                                            fontWeight = if (m.id == selectedCollector?.id) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                                            color = hk.inkPrimary,
-                                                            fontSize = 13.sp,
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        preferredCollectorId = m.id
-                                                        collectorMenuOpen = false
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Quick Settle All in One Go CTA if I owe money
-                        if (myBalance < 0L && topCreditorId != null) {
-                            Surface(
-                                color = hk.settledSoft,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, hk.settled.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
-                            ) {
+                            Text(
+                                "Single Receiver (One-Go Collector)",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp,
+                                color = hk.brassText,
+                            )
+                            Text(
+                                "Everyone who owes pays only this one person in full, with no split payments.",
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = hk.inkSecondary,
+                            )
+                            Box {
                                 Row(
-                                    modifier = Modifier.padding(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(hk.card)
+                                        .border(1.dp, hk.brass.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                                        .clickable { collectorMenuOpen = true }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Column(Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        MemberAvatar(
+                                            name = selectedCollector?.displayName ?: "?",
+                                            avatarUrl = selectedCollector?.avatarUrl,
+                                            size = 26.dp,
+                                            ringColor = hk.brass,
+                                        )
                                         Text(
-                                            "Clear ${CurrencyFormatter.format(-myBalance, currency)} in 1 transfer",
+                                            text = buildString {
+                                                append(selectedCollector?.displayName ?: "Choose receiver")
+                                                if (selectedCollector?.id == myMemberId) append(" (You)")
+                                            },
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp,
-                                            color = hk.settledText,
-                                        )
-                                        Text(
-                                            "Pay one friend in one go instead of splitting payments.",
-                                            fontSize = 11.sp,
-                                            color = hk.inkSecondary,
+                                            color = hk.inkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Spacer(Modifier.width(8.dp))
-                                    Button(
-                                        onClick = {
-                                            if (!requireOnline("settle in One-Go")) return@Button
-                                            val target = if (oneGoMode && oneGoPlan.collectorMemberId != null && oneGoPlan.collectorMemberId != myMemberId) {
-                                                oneGoPlan.collectorMemberId
-                                            } else topCreditorId
-                                            settleOneGoFlag = true
-                                            settleDialogState = Triple(myMemberId, target, -myBalance)
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    ) {
-                                        Text("One-Go", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    }
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Choose collector",
+                                        tint = hk.inkSecondary,
+                                        modifier = Modifier.size(HisaabSizes.iconButton),
+                                    )
                                 }
-                            }
-                        }
-
-                        if (displayedTransfers.isEmpty()) {
-                            Surface(
-                                color = hk.settledSoft,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    "Everyone in ${group.name} is completely settled up!",
-                                    color = hk.settledText,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(14.dp),
-                                )
-                            }
-                        } else {
-                            displayedTransfers.forEach { t ->
-                                val fromM = memberMap[t.fromMemberId]
-                                val toM = memberMap[t.toMemberId]
-                                val isSender = t.fromMemberId == myMemberId
-                                val isReceiver = t.toMemberId == myMemberId
-                                val isAdminShadow = myRole == "ADMIN" && (fromM?.status == "SHADOW" || toM?.status == "SHADOW")
-
-                                Surface(
-                                    color = hk.cardAlt,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(1.dp, hk.border.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
+                                DropdownMenu(
+                                    expanded = collectorMenuOpen,
+                                    onDismissRequest = { collectorMenuOpen = false },
+                                    containerColor = hk.card,
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            MemberAvatar(name = fromM?.displayName ?: "?", avatarUrl = fromM?.avatarUrl, size = 28.dp)
-                                            Text(
-                                                fromM?.displayName ?: "?",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp,
-                                                color = hk.inkPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = hk.brassText, modifier = Modifier.size(HisaabSizes.iconInline))
-                                            MemberAvatar(name = toM?.displayName ?: "?", avatarUrl = toM?.avatarUrl, size = 28.dp, ringColor = hk.settled)
-                                            Text(
-                                                toM?.displayName ?: "?",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp,
-                                                color = hk.settledText,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                CurrencyFormatter.format(t.amount, currency),
-                                                fontFamily = JetBrainsMonoFamily,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 15.sp,
-                                                color = hk.inkPrimary,
-                                            )
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                if (isReceiver && fromM?.userId != null) {
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            if (!requireOnline("send a reminder")) return@OutlinedButton
-                                                            scope.launch {
-                                                                try {
-                                                                    api.nudgeMember(groupId, t.fromMemberId, t.amount)
-                                                                    showMessage("Reminder sent!", "${fromM.displayName} has been notified.")
-                                                                } catch (e: Exception) {
-                                                                    showMessage("Cannot remind yet", e.message ?: "Please wait before reminding again.", ToastKind.ERROR)
-                                                                }
-                                                            }
-                                                        },
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        border = BorderStroke(1.dp, hk.border),
-                                                        colors = ButtonDefaults.outlinedButtonColors(
-                                                            containerColor = hk.card,
-                                                            contentColor = hk.inkPrimary,
-                                                        ),
-                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                                    ) {
-                                                        Icon(Icons.Rounded.NotificationsActive, null, tint = hk.crimsonText, modifier = Modifier.size(15.dp))
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text("Remind", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary)
-                                                    }
-                                                }
-                                                if (isSender || isReceiver || isAdminShadow) {
-                                                    Button(
-                                                        onClick = {
-                                                            if (!requireOnline("record a settlement")) return@Button
-                                                            settleOneGoFlag = oneGoMode
-                                                            settleDialogState = Triple(t.fromMemberId, t.toMemberId, t.amount)
-                                                        },
-                                                        colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                    ) {
-                                                        Text(
-                                                            when {
-                                                                isReceiver -> "Mark Received"
-                                                                oneGoMode -> "Settle in 1 Go"
-                                                                else -> "Settle"
-                                                            },
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    activeMembers.forEach { m ->
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                MemberAvatar(
+                                                    name = m.displayName,
+                                                    avatarUrl = m.avatarUrl,
+                                                    size = 26.dp,
+                                                )
+                                            },
+                                            text = {
+                                                Text(
+                                                    text = if (m.id == myMemberId) "${m.displayName} (You)" else m.displayName,
+                                                    fontWeight = if (m.id == selectedCollector?.id) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                    color = hk.inkPrimary,
+                                                    fontSize = 13.sp,
+                                                )
+                                            },
+                                            onClick = {
+                                                preferredCollectorId = m.id
+                                                collectorMenuOpen = false
+                                            },
+                                        )
                                     }
                                 }
                             }
                         }
                     }
+
+                    // Quick Settle All in One Go CTA if I owe money
+                    if (myBalance < 0L && topCreditorId != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(hk.settledSoft)
+                                .border(1.dp, hk.settled.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Clear ${CurrencyFormatter.format(-myBalance, currency)} in 1 transfer",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = hk.settledText,
+                                )
+                                Text(
+                                    "Pay one friend in one go instead of splitting payments.",
+                                    fontSize = 11.sp,
+                                    color = hk.inkSecondary,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    if (!requireOnline("settle in One-Go")) return@Button
+                                    val target = if (oneGoMode && oneGoPlan.collectorMemberId != null && oneGoPlan.collectorMemberId != myMemberId) {
+                                        oneGoPlan.collectorMemberId
+                                    } else topCreditorId
+                                    settleOneGoFlag = true
+                                    settleDialogState = Triple(myMemberId, target, -myBalance)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text("One-Go", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    if (displayedTransfers.isEmpty()) {
+                        Text(
+                            "Everyone in ${group.name} is completely settled up!",
+                            color = hk.settledText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(hk.settledSoft)
+                                .padding(14.dp),
+                        )
+                    }
+                }
+            }
+
+            // Individual lazy transfer cards so scrolling across large settlement plans never drops frames
+            if (displayedTransfers.isNotEmpty()) {
+                items(
+                    items = displayedTransfers,
+                    key = { t -> "transfer_${t.fromMemberId}_${t.toMemberId}_${t.amount}_$oneGoMode" },
+                    contentType = { "transfer_card" },
+                ) { t ->
+                    val fromM = memberMap[t.fromMemberId]
+                    val toM = memberMap[t.toMemberId]
+                    val isSender = t.fromMemberId == myMemberId
+                    val isReceiver = t.toMemberId == myMemberId
+                    val isAdminShadow = myRole == "ADMIN" && (fromM?.status == "SHADOW" || toM?.status == "SHADOW")
+                    TransferRowCard(
+                        transfer = t,
+                        fromMember = fromM,
+                        toMember = toM,
+                        currency = currency,
+                        isReceiver = isReceiver,
+                        canAct = isSender || isReceiver || isAdminShadow,
+                        oneGoMode = oneGoMode,
+                        onRemind = {
+                            if (!requireOnline("send a reminder")) return@TransferRowCard
+                            scope.launch {
+                                try {
+                                    api.nudgeMember(groupId, t.fromMemberId, t.amount)
+                                    showMessage("Reminder sent!", "${fromM?.displayName ?: "Member"} has been notified.")
+                                } catch (e: Exception) {
+                                    showMessage("Cannot remind yet", e.message ?: "Please wait before reminding again.", ToastKind.ERROR)
+                                }
+                            }
+                        },
+                        onSettle = {
+                            if (!requireOnline("record a settlement")) return@TransferRowCard
+                            settleOneGoFlag = oneGoMode
+                            settleDialogState = Triple(t.fromMemberId, t.toMemberId, t.amount)
+                        },
+                    )
                 }
             }
 
@@ -1217,7 +1182,7 @@ fun GroupDetailScreen(
                 }
             }
 
-            // Tab Content
+            // Tab Content (Progressive Windowed Lists + Skippable Flat Cards)
             when (selectedTab) {
                 GroupTab.EXPENSES -> {
                     if (expenses.isEmpty()) {
@@ -1230,313 +1195,39 @@ fun GroupDetailScreen(
                             )
                         }
                     } else {
-                        items(expenses, key = { it.id }, contentType = { "expense_card" }) { exp ->
-                            val cat = remember(exp.category) { getExpenseCategoryUi(exp.category) }
+                        items(visibleExpenses, key = { it.id }, contentType = { "expense_card" }) { exp ->
                             val canEdit = exp.createdByMemberId == myMemberId
                             val canDelete = exp.createdByMemberId == myMemberId || myRole == "ADMIN"
-
-                            val payerIds = remember(exp.id, exp.payers) { exp.payers.map { it.memberId }.toSet() }
-                            val formattedDate = remember(exp.expenseDate, calendarSystem) {
-                                NepaliDateConverter.formatDate(exp.expenseDate, calendarSystem)
-                            }
-                            val loggedDate = remember(exp.createdAt, calendarSystem) {
-                                NepaliDateConverter.formatDate(exp.createdAt, calendarSystem)
-                            }
-                            val isBackdated = formattedDate != loggedDate
-                            val splitTypeLabel = remember(exp.splitType) {
-                                when (exp.splitType.uppercase()) {
-                                    "EQUAL" -> "Equal split"
-                                    "EXACT" -> "Exact amounts"
-                                    "PERCENT" -> "By %"
-                                    "SHARES" -> "By shares"
-                                    else -> exp.splitType
-                                }
-                            }
-
-                            Surface(
+                            ExpenseRowCard(
+                                exp = exp,
+                                currency = currency,
+                                memberMap = memberMap,
+                                myMemberId = myMemberId,
+                                calendarSystem = calendarSystem,
+                                canEdit = canEdit,
+                                canDelete = canDelete,
                                 onClick = { selectedExpenseDetail = exp },
-                                color = hk.card,
-                                shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier
-                                    .animateItem()
-                                    .padding(horizontal = 14.dp)
-                                    .fillMaxWidth()
-                                    .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(18.dp)),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    // 1. Header: Category Icon + Title + Category/Date + Total & Actions
-                                    Row(
-                                        verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        ExpenseCategoryTile(exp.category)
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Text(
-                                                exp.title,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 15.sp,
-                                                color = hk.inkPrimary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            FlowRow(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                Surface(
-                                                    color = if (hk.isDark) cat.darkBg else cat.lightBg,
-                                                    shape = RoundedCornerShape(999.dp),
-                                                ) {
-                                                    Text(
-                                                        cat.label,
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (hk.isDark) cat.darkTint else cat.lightTint,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                                    )
-                                                }
-                                                Text(
-                                                    formattedDate,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = hk.inkSecondary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                if (isBackdated) {
-                                                    Surface(
-                                                        color = hk.brassSoft,
-                                                        shape = RoundedCornerShape(999.dp),
-                                                    ) {
-                                                        Text(
-                                                            "Logged $loggedDate",
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = hk.brassText,
-                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            if (exp.notes.isNotBlank()) {
-                                                Text(exp.notes, fontSize = 12.sp, color = hk.inkMuted)
-                                            }
-                                        }
-                                        Column(
-                                            horizontalAlignment = Alignment.End,
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            Text(
-                                                CurrencyFormatter.format(exp.totalAmount, currency),
-                                                fontFamily = JetBrainsMonoFamily,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 15.sp,
-                                                color = hk.inkPrimary,
-                                            )
-                                            if (canEdit || canDelete) {
-                                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    if (canEdit) {
-                                                        IconButton(
-                                                            onClick = {
-                                                                if (requireOnline("edit an expense")) {
-                                                                    editingExpense = exp
-                                                                    expenseDialogOpen = true
-                                                                }
-                                                            },
-                                                            modifier = Modifier.size(34.dp),
-                                                        ) {
-                                                            Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = hk.settledText, modifier = Modifier.size(HisaabSizes.iconButton))
-                                                        }
-                                                    }
-                                                    if (canDelete) {
-                                                        IconButton(
-                                                            onClick = {
-                                                                if (requireOnline("delete an expense")) {
-                                                                    expenseToDelete = exp
-                                                                }
-                                                            },
-                                                            modifier = Modifier.size(34.dp),
-                                                        ) {
-                                                            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = hk.crimsonText, modifier = Modifier.size(HisaabSizes.iconButton))
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                onEdit = {
+                                    if (requireOnline("edit an expense")) {
+                                        editingExpense = exp
+                                        expenseDialogOpen = true
                                     }
-
-                                    // 2. Highlighted PAID BY Section (Emerald accent — unmistakable who paid)
-                                    Surface(
-                                        color = hk.settledSoft,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .border(1.dp, hk.settled.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(
-                                                text = "PAID BY",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                letterSpacing = 0.8.sp,
-                                                color = hk.settledText,
-                                            )
-                                            FlowRow(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
-                                                exp.payers.forEach { p ->
-                                                    val payerMember = memberMap[p.memberId]
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(999.dp))
-                                                            .background(hk.card)
-                                                            .border(1.dp, hk.settled.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
-                                                            .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-                                                    ) {
-                                                        MemberAvatar(
-                                                            name = payerMember?.displayName ?: "?",
-                                                            avatarUrl = payerMember?.avatarUrl,
-                                                            size = 22.dp,
-                                                            ringColor = hk.settled,
-                                                        )
-                                                        Text(
-                                                            text = buildString {
-                                                                append(payerMember?.displayName ?: "?")
-                                                                if (p.memberId == myMemberId) append(" (You)")
-                                                            },
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = hk.inkPrimary,
-                                                        )
-                                                        Text(
-                                                            text = CurrencyFormatter.format(p.amountPaid, currency),
-                                                            fontFamily = JetBrainsMonoFamily,
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            color = hk.settledText,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
+                                },
+                                onDelete = {
+                                    if (requireOnline("delete an expense")) {
+                                        expenseToDelete = exp
                                     }
-
-                                    // 3. Separated SHARED AMONG Section (Warm neutral — clearly lists everyone sharing the bill)
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(hk.cardAlt)
-                                            .border(1.dp, hk.border.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = "SHARED AMONG (${exp.splits.size})",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                letterSpacing = 0.8.sp,
-                                                color = hk.inkMuted,
-                                            )
-                                            Surface(
-                                                color = hk.brassSoft,
-                                                shape = RoundedCornerShape(999.dp),
-                                            ) {
-                                                Text(
-                                                    text = splitTypeLabel,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = hk.brassText,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                                )
-                                            }
-                                        }
-                                        FlowRow(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            exp.splits.forEach { s ->
-                                                val splitMember = memberMap[s.memberId]
-                                                val isPayerAlso = payerIds.contains(s.memberId)
-                                                Surface(
-                                                    color = hk.card,
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    modifier = Modifier.border(
-                                                        1.dp,
-                                                        if (isPayerAlso) hk.settled.copy(alpha = 0.35f) else hk.border.copy(alpha = 0.65f),
-                                                        RoundedCornerShape(999.dp),
-                                                    ),
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                        modifier = Modifier.padding(start = 4.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
-                                                    ) {
-                                                        MemberAvatar(
-                                                            name = splitMember?.displayName ?: "?",
-                                                            avatarUrl = splitMember?.avatarUrl,
-                                                            size = 18.dp,
-                                                            ringColor = if (isPayerAlso) hk.settled else null,
-                                                        )
-                                                        Text(
-                                                            text = buildString {
-                                                                append(splitMember?.displayName?.substringBefore(" ") ?: "?")
-                                                                if (s.memberId == myMemberId) append(" (You)")
-                                                            },
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = hk.inkPrimary,
-                                                        )
-                                                        Text(
-                                                            text = CurrencyFormatter.format(s.amountOwed, currency),
-                                                            fontFamily = JetBrainsMonoFamily,
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = hk.crimsonText,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = "Tap for full breakdown",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = hk.inkMuted,
-                                        )
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.ArrowForward,
-                                            contentDescription = null,
-                                            tint = hk.inkMuted,
-                                            modifier = Modifier.padding(start = 3.dp).size(13.dp),
-                                        )
-                                    }
-                                }
+                                },
+                            )
+                        }
+                        if (hasMoreExpenses) {
+                            item(key = "expenses_load_more", contentType = "load_more") {
+                                LoadMoreShimmerCard(
+                                    label = "Loading more expenses (${visibleExpenses.size} of ${expenses.size})...",
+                                    modifier = Modifier
+                                        .padding(horizontal = 14.dp)
+                                        .clickable { visibleExpensesCount += 12 },
+                                )
                             }
                         }
                     }
@@ -1544,50 +1235,11 @@ fun GroupDetailScreen(
 
                 GroupTab.MEMBERS -> {
                     items(activeMembers, key = { it.id }, contentType = { "member_card" }) { m ->
-                        Surface(
-                            color = hk.card,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .animateItem()
-                                .padding(horizontal = 14.dp)
-                                .fillMaxWidth()
-                                .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp)),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                MemberAvatar(name = m.displayName, avatarUrl = m.avatarUrl, size = 40.dp)
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = buildString {
-                                            append(m.displayName)
-                                            if (m.id == myMemberId) append(" (You)")
-                                            if (m.role == "ADMIN") append(" • Admin")
-                                            if (m.status == "SHADOW") append(" • Guest")
-                                        },
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = hk.inkPrimary,
-                                    )
-                                    if (!m.inviteEmail.isNullOrBlank()) {
-                                        Text(m.inviteEmail, fontSize = 11.sp, color = hk.inkMuted)
-                                    }
-                                }
-                                Text(
-                                    text = if (m.netBalance == 0L) "Settled" else CurrencyFormatter.format(m.netBalance, currency, showSign = true),
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 14.sp,
-                                    color = when {
-                                        m.netBalance == 0L -> hk.inkMuted
-                                        m.netBalance > 0L -> hk.settledText
-                                        else -> hk.crimsonText
-                                    },
-                                )
-                            }
-                        }
+                        MemberRowCard(
+                            member = m,
+                            myMemberId = myMemberId,
+                            currency = currency,
+                        )
                     }
                 }
 
@@ -1597,176 +1249,45 @@ fun GroupDetailScreen(
                             Text("No settlements recorded yet.", color = hk.inkMuted, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
                         }
                     } else {
-                        items(settlements, key = { it.id }, contentType = { "settlement_card" }) { s ->
-                            val fromM = memberMap[s.fromMemberId]
-                            val toM = memberMap[s.toMemberId]
-                            val settledTime = remember(s.createdAt, calendarSystem) {
-                                NepaliDateConverter.formatDateTime(s.createdAt, calendarSystem)
-                            }
-                            Surface(
-                                color = hk.card,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .animateItem()
-                                    .padding(horizontal = 14.dp)
-                                    .fillMaxWidth()
-                                    .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp)),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        MemberAvatar(
-                                            name = fromM?.displayName ?: "?",
-                                            avatarUrl = fromM?.avatarUrl,
-                                            size = 26.dp,
-                                        )
-                                        Text(
-                                            fromM?.displayName ?: "?",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            color = hk.inkPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.ArrowForward,
-                                            contentDescription = null,
-                                            tint = hk.brassText,
-                                            modifier = Modifier.size(HisaabSizes.iconInline),
-                                        )
-                                        MemberAvatar(
-                                            name = toM?.displayName ?: "?",
-                                            avatarUrl = toM?.avatarUrl,
-                                            size = 26.dp,
-                                            ringColor = hk.settled,
-                                        )
-                                        Text(
-                                            toM?.displayName ?: "?",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            color = hk.settledText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            CurrencyFormatter.format(s.amount, currency),
-                                            fontFamily = JetBrainsMonoFamily,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 14.sp,
-                                            color = hk.inkPrimary,
-                                        )
-                                    }
-                                    Text(
-                                        settledTime,
-                                        fontSize = 11.sp,
-                                        color = hk.inkMuted,
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            PaymentMethodBadge(s.paymentMethod)
-                                            Surface(
-                                                color = when (s.status) {
-                                                    "CONFIRMED" -> hk.settledSoft
-                                                    "PENDING" -> hk.brassSoft
-                                                    else -> hk.crimsonSoft
-                                                },
-                                                shape = RoundedCornerShape(999.dp),
-                                            ) {
-                                                Text(
-                                                    s.status,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = when (s.status) {
-                                                        "CONFIRMED" -> hk.settledText
-                                                        "PENDING" -> hk.brassText
-                                                        else -> hk.crimsonText
-                                                    },
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                )
-                                            }
-                                        }
-                                        if (s.status == "CONFIRMED") {
-                                            OutlinedButton(
-                                                onClick = { receiptSettlement = s },
-                                                shape = RoundedCornerShape(10.dp),
-                                                border = BorderStroke(1.dp, hk.settled.copy(alpha = 0.6f)),
-                                                colors = ButtonDefaults.outlinedButtonColors(
-                                                    containerColor = hk.settledSoft,
-                                                    contentColor = hk.settledText,
-                                                ),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            ) {
-                                                Icon(Icons.Rounded.Receipt, null, tint = hk.settledText, modifier = Modifier.size(HisaabSizes.iconInline))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Receipt", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.settledText)
-                                            }
-                                        }
-                                    }
-                                }
+                        items(visibleSettlements, key = { it.id }, contentType = { "settlement_card" }) { s ->
+                            SettlementRowCard(
+                                settlement = s,
+                                fromMember = memberMap[s.fromMemberId],
+                                toMember = memberMap[s.toMemberId],
+                                currency = currency,
+                                calendarSystem = calendarSystem,
+                                onOpenReceipt = { receiptSettlement = s },
+                            )
+                        }
+                        if (hasMoreSettlements) {
+                            item(key = "settlements_load_more", contentType = "load_more") {
+                                LoadMoreShimmerCard(
+                                    label = "Loading more payments (${visibleSettlements.size} of ${settlements.size})...",
+                                    modifier = Modifier
+                                        .padding(horizontal = 14.dp)
+                                        .clickable { visibleSettlementsCount += 12 },
+                                )
                             }
                         }
                     }
                 }
 
                 GroupTab.ACTIVITY -> {
-                    items(data.activityLogs, key = { it.id }, contentType = { "activity_card" }) { log ->
-                        val actor = log.actorMemberId?.let { memberMap[it] }
-                        val prefix = actor?.displayName?.takeIf { log.summary.startsWith(it) }
-                        val rest = if (prefix != null) log.summary.removePrefix(prefix) else log.summary
-                        val activityTime = remember(log.createdAt, calendarSystem) {
-                            NepaliDateConverter.formatDateTime(log.createdAt, calendarSystem)
-                        }
-
-                        Surface(
-                            color = hk.card,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .animateItem()
-                                .padding(horizontal = 14.dp)
-                                .fillMaxWidth()
-                                .border(1.dp, hk.border.copy(alpha = 0.5f), RoundedCornerShape(14.dp)),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                MemberAvatar(name = actor?.displayName ?: "?", avatarUrl = actor?.avatarUrl, size = 30.dp)
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = buildAnnotatedString {
-                                            if (prefix != null) {
-                                                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = hk.inkPrimary)) {
-                                                    append(prefix)
-                                                }
-                                            }
-                                            append(rest)
-                                        },
-                                        fontSize = 13.sp,
-                                        color = hk.inkSecondary,
-                                    )
-                                    Text(
-                                        activityTime,
-                                        fontSize = 11.sp,
-                                        color = hk.inkMuted,
-                                    )
-                                }
-                            }
+                    items(visibleActivities, key = { it.id }, contentType = { "activity_card" }) { log ->
+                        ActivityRowCard(
+                            log = log,
+                            actor = log.actorMemberId?.let { memberMap[it] },
+                            calendarSystem = calendarSystem,
+                        )
+                    }
+                    if (hasMoreActivity) {
+                        item(key = "activity_load_more", contentType = "load_more") {
+                            LoadMoreShimmerCard(
+                                label = "Loading earlier activity (${visibleActivities.size} of ${data.activityLogs.size})...",
+                                modifier = Modifier
+                                    .padding(horizontal = 14.dp)
+                                    .clickable { visibleActivityCount += 15 },
+                            )
                         }
                     }
                 }
@@ -2061,6 +1582,650 @@ fun GroupDetailScreen(
                 toMember = memberMap[receipt.toMemberId],
                 confirmedByMember = receipt.confirmedByMemberId?.let { memberMap[it] },
                 onDismiss = { receiptSettlement = null },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransferRowCard(
+    transfer: DebtTransferDto,
+    fromMember: GroupMemberDto?,
+    toMember: GroupMemberDto?,
+    currency: String,
+    isReceiver: Boolean,
+    canAct: Boolean,
+    oneGoMode: Boolean,
+    onRemind: () -> Unit,
+    onSettle: () -> Unit,
+) {
+    val hk = LocalHisaabColors.current
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 14.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(hk.card)
+            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            MemberAvatar(name = fromMember?.displayName ?: "?", avatarUrl = fromMember?.avatarUrl, size = 28.dp)
+            Text(
+                fromMember?.displayName ?: "?",
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = hk.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = hk.brassText, modifier = Modifier.size(HisaabSizes.iconInline))
+            MemberAvatar(name = toMember?.displayName ?: "?", avatarUrl = toMember?.avatarUrl, size = 28.dp, ringColor = hk.settled)
+            Text(
+                toMember?.displayName ?: "?",
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = hk.settledText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                CurrencyFormatter.format(transfer.amount, currency),
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp,
+                color = hk.inkPrimary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (isReceiver && fromMember?.userId != null) {
+                    OutlinedButton(
+                        onClick = onRemind,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, hk.border),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = hk.cardAlt,
+                            contentColor = hk.inkPrimary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, null, tint = hk.crimsonText, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Remind", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary)
+                    }
+                }
+                if (canAct) {
+                    Button(
+                        onClick = onSettle,
+                        colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            when {
+                                isReceiver -> "Mark Received"
+                                oneGoMode -> "Settle in 1 Go"
+                                else -> "Settle"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExpenseRowCard(
+    exp: ExpenseDto,
+    currency: String,
+    memberMap: Map<String, GroupMemberDto>,
+    myMemberId: String,
+    calendarSystem: CalendarSystem,
+    canEdit: Boolean,
+    canDelete: Boolean,
+    onClick: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val hk = LocalHisaabColors.current
+    val cat = remember(exp.category) { getExpenseCategoryUi(exp.category) }
+    val payerIds = remember(exp.id, exp.payers) { exp.payers.map { it.memberId }.toSet() }
+    val formattedDate = remember(exp.expenseDate, calendarSystem) {
+        NepaliDateConverter.formatDate(exp.expenseDate, calendarSystem)
+    }
+    val loggedDate = remember(exp.createdAt, calendarSystem) {
+        NepaliDateConverter.formatDate(exp.createdAt, calendarSystem)
+    }
+    val isBackdated = formattedDate != loggedDate
+    val splitTypeLabel = remember(exp.splitType) {
+        when (exp.splitType.uppercase()) {
+            "EQUAL" -> "Equal split"
+            "EXACT" -> "Exact amounts"
+            "PERCENT" -> "By %"
+            "SHARES" -> "By shares"
+            else -> exp.splitType
+        }
+    }
+    val maxInlineSplits = 4
+    val shownSplits = remember(exp.id, exp.splits) { exp.splits.take(maxInlineSplits) }
+    val extraSplitsCount = (exp.splits.size - maxInlineSplits).coerceAtLeast(0)
+
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 14.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(hk.card)
+            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        // 1. Header: Category Icon + Title + Category/Date + Total & Actions
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ExpenseCategoryTile(exp.category)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    exp.title,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    color = hk.inkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        cat.label,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (hk.isDark) cat.darkTint else cat.lightTint,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (hk.isDark) cat.darkBg else cat.lightBg)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                    Text(
+                        formattedDate,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = hk.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (isBackdated) {
+                    Text(
+                        "Logged $loggedDate",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = hk.brassText,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(hk.brassSoft)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+                if (exp.notes.isNotBlank()) {
+                    Text(
+                        exp.notes,
+                        fontSize = 12.sp,
+                        color = hk.inkMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    CurrencyFormatter.format(exp.totalAmount, currency),
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    color = hk.inkPrimary,
+                )
+                if (canEdit || canDelete) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (canEdit) {
+                            IconButton(
+                                onClick = onEdit,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = hk.settledText, modifier = Modifier.size(HisaabSizes.iconButton))
+                            }
+                        }
+                        if (canDelete) {
+                            IconButton(
+                                onClick = onDelete,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = hk.crimsonText, modifier = Modifier.size(HisaabSizes.iconButton))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Highlighted PAID BY Section (flat lightweight container — zero nested Surface)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(hk.settledSoft)
+                .border(1.dp, hk.settled.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "PAID BY",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp,
+                color = hk.settledText,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                exp.payers.forEach { p ->
+                    val payerMember = memberMap[p.memberId]
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(hk.card)
+                            .border(1.dp, hk.settled.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                            .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                    ) {
+                        MemberAvatar(
+                            name = payerMember?.displayName ?: "?",
+                            avatarUrl = payerMember?.avatarUrl,
+                            size = 22.dp,
+                            ringColor = hk.settled,
+                        )
+                        Text(
+                            text = buildString {
+                                append(payerMember?.displayName ?: "?")
+                                if (p.memberId == myMemberId) append(" (You)")
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = hk.inkPrimary,
+                        )
+                        Text(
+                            text = CurrencyFormatter.format(p.amountPaid, currency),
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = hk.settledText,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Separated SHARED AMONG Section (compact capped pills — tap card for full breakdown)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(hk.cardAlt)
+                .border(1.dp, hk.border.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "SHARED AMONG (${exp.splits.size})",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp,
+                    color = hk.inkMuted,
+                )
+                Text(
+                    text = splitTypeLabel,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = hk.brassText,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(hk.brassSoft)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                shownSplits.forEach { s ->
+                    val splitMember = memberMap[s.memberId]
+                    val isPayerAlso = payerIds.contains(s.memberId)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(hk.card)
+                            .border(
+                                1.dp,
+                                if (isPayerAlso) hk.settled.copy(alpha = 0.35f) else hk.border.copy(alpha = 0.65f),
+                                RoundedCornerShape(999.dp),
+                            )
+                            .padding(start = 4.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
+                    ) {
+                        MemberAvatar(
+                            name = splitMember?.displayName ?: "?",
+                            avatarUrl = splitMember?.avatarUrl,
+                            size = 18.dp,
+                            ringColor = if (isPayerAlso) hk.settled else null,
+                        )
+                        Text(
+                            text = buildString {
+                                append(splitMember?.displayName?.substringBefore(" ") ?: "?")
+                                if (s.memberId == myMemberId) append(" (You)")
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = hk.inkPrimary,
+                        )
+                        Text(
+                            text = CurrencyFormatter.format(s.amountOwed, currency),
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = hk.crimsonText,
+                        )
+                    }
+                }
+                if (extraSplitsCount > 0) {
+                    Text(
+                        text = "+$extraSplitsCount more",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = hk.inkSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(hk.card)
+                            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Tap for full breakdown",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = hk.inkMuted,
+            )
+            Icon(
+                Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = hk.inkMuted,
+                modifier = Modifier.padding(start = 3.dp).size(13.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MemberRowCard(
+    member: GroupMemberDto,
+    myMemberId: String,
+    currency: String,
+) {
+    val hk = LocalHisaabColors.current
+    Row(
+        modifier = Modifier
+            .padding(horizontal = 14.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(hk.card)
+            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        MemberAvatar(name = member.displayName, avatarUrl = member.avatarUrl, size = 40.dp)
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = buildString {
+                    append(member.displayName)
+                    if (member.id == myMemberId) append(" (You)")
+                    if (member.role == "ADMIN") append(" • Admin")
+                    if (member.status == "SHADOW") append(" • Guest")
+                },
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = hk.inkPrimary,
+            )
+            if (!member.inviteEmail.isNullOrBlank()) {
+                Text(member.inviteEmail, fontSize = 11.sp, color = hk.inkMuted)
+            }
+        }
+        Text(
+            text = if (member.netBalance == 0L) "Settled" else CurrencyFormatter.format(member.netBalance, currency, showSign = true),
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 14.sp,
+            color = when {
+                member.netBalance == 0L -> hk.inkMuted
+                member.netBalance > 0L -> hk.settledText
+                else -> hk.crimsonText
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettlementRowCard(
+    settlement: SettlementDto,
+    fromMember: GroupMemberDto?,
+    toMember: GroupMemberDto?,
+    currency: String,
+    calendarSystem: CalendarSystem,
+    onOpenReceipt: () -> Unit,
+) {
+    val hk = LocalHisaabColors.current
+    val settledTime = remember(settlement.createdAt, calendarSystem) {
+        NepaliDateConverter.formatDateTime(settlement.createdAt, calendarSystem)
+    }
+    val statusBg = when (settlement.status) {
+        "CONFIRMED" -> hk.settledSoft
+        "PENDING" -> hk.brassSoft
+        else -> hk.crimsonSoft
+    }
+    val statusText = when (settlement.status) {
+        "CONFIRMED" -> hk.settledText
+        "PENDING" -> hk.brassText
+        else -> hk.crimsonText
+    }
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 14.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(hk.card)
+            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            MemberAvatar(
+                name = fromMember?.displayName ?: "?",
+                avatarUrl = fromMember?.avatarUrl,
+                size = 26.dp,
+            )
+            Text(
+                fromMember?.displayName ?: "?",
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = hk.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+                Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = hk.brassText,
+                modifier = Modifier.size(HisaabSizes.iconInline),
+            )
+            MemberAvatar(
+                name = toMember?.displayName ?: "?",
+                avatarUrl = toMember?.avatarUrl,
+                size = 26.dp,
+                ringColor = hk.settled,
+            )
+            Text(
+                toMember?.displayName ?: "?",
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = hk.settledText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                CurrencyFormatter.format(settlement.amount, currency),
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp,
+                color = hk.inkPrimary,
+            )
+        }
+        Text(
+            settledTime,
+            fontSize = 11.sp,
+            color = hk.inkMuted,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PaymentMethodBadge(settlement.paymentMethod)
+                Text(
+                    settlement.status,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = statusText,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(statusBg)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+            if (settlement.status == "CONFIRMED") {
+                OutlinedButton(
+                    onClick = onOpenReceipt,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, hk.settled.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = hk.settledSoft,
+                        contentColor = hk.settledText,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Rounded.Receipt, null, tint = hk.settledText, modifier = Modifier.size(HisaabSizes.iconInline))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Receipt", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.settledText)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityRowCard(
+    log: ActivityLogDto,
+    actor: GroupMemberDto?,
+    calendarSystem: CalendarSystem,
+) {
+    val hk = LocalHisaabColors.current
+    val prefix = actor?.displayName?.takeIf { log.summary.startsWith(it) }
+    val rest = if (prefix != null) log.summary.removePrefix(prefix) else log.summary
+    val activityTime = remember(log.createdAt, calendarSystem) {
+        NepaliDateConverter.formatDateTime(log.createdAt, calendarSystem)
+    }
+    Row(
+        modifier = Modifier
+            .padding(horizontal = 14.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(hk.card)
+            .border(1.dp, hk.border.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        MemberAvatar(name = actor?.displayName ?: "?", avatarUrl = actor?.avatarUrl, size = 30.dp)
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = buildAnnotatedString {
+                    if (prefix != null) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = hk.inkPrimary)) {
+                            append(prefix)
+                        }
+                    }
+                    append(rest)
+                },
+                fontSize = 13.sp,
+                color = hk.inkSecondary,
+            )
+            Text(
+                activityTime,
+                fontSize = 11.sp,
+                color = hk.inkMuted,
             )
         }
     }
