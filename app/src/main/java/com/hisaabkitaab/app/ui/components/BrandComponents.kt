@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -97,17 +98,9 @@ fun getExpenseCategoryUi(category: String?): ExpenseCategoryUi {
 @Composable
 fun ExpenseCategoryTile(category: String?) {
     val hk = LocalHisaabColors.current
-    val meta = getExpenseCategoryUi(category)
-    val bg by animateColorAsState(
-        targetValue = if (hk.isDark) meta.darkBg else meta.lightBg,
-        animationSpec = tween(460, easing = FastOutSlowInEasing),
-        label = "catTileBg",
-    )
-    val tint by animateColorAsState(
-        targetValue = if (hk.isDark) meta.darkTint else meta.lightTint,
-        animationSpec = tween(460, easing = FastOutSlowInEasing),
-        label = "catTileTint",
-    )
+    val meta = remember(category) { getExpenseCategoryUi(category) }
+    val bg = lerp(meta.lightBg, meta.darkBg, hk.darkProgress)
+    val tint = lerp(meta.lightTint, meta.darkTint, hk.darkProgress)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier

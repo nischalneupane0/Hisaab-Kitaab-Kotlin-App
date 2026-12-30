@@ -124,14 +124,17 @@ fun DashboardScreen(
 
     LaunchedEffect(Unit) {
         loadGroups()
-        onRefreshNotifications()
     }
 
-    val primaryCurrency = groups.firstOrNull()?.currencyCode ?: "NPR"
-    val totalOwed = groups.filter { it.currencyCode == primaryCurrency && it.myNetBalance > 0 }
-        .sumOf { it.myNetBalance }
-    val totalOwe = groups.filter { it.currencyCode == primaryCurrency && it.myNetBalance < 0 }
-        .sumOf { -it.myNetBalance }
+    val primaryCurrency = remember(groups) { groups.firstOrNull()?.currencyCode ?: "NPR" }
+    val totalOwed = remember(groups, primaryCurrency) {
+        groups.filter { it.currencyCode == primaryCurrency && it.myNetBalance > 0 }
+            .sumOf { it.myNetBalance }
+    }
+    val totalOwe = remember(groups, primaryCurrency) {
+        groups.filter { it.currencyCode == primaryCurrency && it.myNetBalance < 0 }
+            .sumOf { -it.myNetBalance }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -1199,10 +1202,28 @@ private fun CreateGroupDialog(
 
 suspend fun compressCoverUri(context: android.content.Context, uri: Uri): ByteArray? =
     withContext(Dispatchers.IO) {
-        val stream = context.contentResolver.openInputStream(uri) ?: return@withContext null
-        val src = stream.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
         val targetW = 1200
         val targetH = 450
+
+        // Pass 1: Read dimensions only without allocating full 12MP-50MP bitmap (OOM-safe on older phones)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+
+        var sampleSize = 1
+        while ((bounds.outWidth / (sampleSize * 2)) >= targetW && (bounds.outHeight / (sampleSize * 2)) >= targetH) {
+            sampleSize *= 2
+        }
+
+        // Pass 2: Decode downsampled RGB_565 bitmap (uses ~90% less RAM on budget/older devices)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val src = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, decodeOpts)
+        } ?: return@withContext null
+
         val targetAspect = targetW.toFloat() / targetH.toFloat()
         val srcAspect = src.width.toFloat() / src.height.toFloat()
 
@@ -1212,19 +1233,23 @@ suspend fun compressCoverUri(context: android.content.Context, uri: Uri): ByteAr
         val cropY: Int
         if (srcAspect > targetAspect) {
             cropH = src.height
-            cropW = (src.height * targetAspect).toInt()
-            cropX = (src.width - cropW) / 2
+            cropW = (src.height * targetAspect).toInt().coerceIn(1, src.width)
+            cropX = ((src.width - cropW) / 2).coerceAtLeast(0)
             cropY = 0
         } else {
             cropW = src.width
-            cropH = (src.width / targetAspect).toInt()
+            cropH = (src.width / targetAspect).toInt().coerceIn(1, src.height)
             cropX = 0
-            cropY = (src.height - cropH) / 2
+            cropY = ((src.height - cropH) / 2).coerceAtLeast(0)
         }
 
-        val cropped = Bitmap.createBitmap(src, cropX.coerceAtLeast(0), cropY.coerceAtLeast(0), cropW.coerceAtMost(src.width), cropH.coerceAtMost(src.height))
+        val cropped = Bitmap.createBitmap(src, cropX, cropY, cropW, cropH)
+        if (cropped !== src) src.recycle()
         val scaled = Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
+        if (scaled !== cropped) cropped.recycle()
+
         val out = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        scaled.recycle()
         out.toByteArray()
     }

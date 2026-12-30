@@ -6,6 +6,10 @@ import com.hisaabkitaab.app.data.model.ExpenseDto
 import com.hisaabkitaab.app.data.model.GroupDetailResponse
 import com.hisaabkitaab.app.data.model.GroupSummaryDto
 import com.hisaabkitaab.app.data.model.SettlementDto
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.util.concurrent.ConcurrentHashMap
@@ -28,6 +32,7 @@ class LocalCacheStore(context: Context) {
         appContext.getSharedPreferences("hk_swr_cache", Context.MODE_PRIVATE)
     }
     private val json get() = HisaabKitaabApp.sharedJson
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
     private var memoryGroups: List<GroupSummaryDto>? = null
@@ -49,10 +54,13 @@ class LocalCacheStore(context: Context) {
 
     fun saveGroups(groups: List<GroupSummaryDto>) {
         memoryGroups = groups
-        val encoded = runCatching {
-            json.encodeToString(ListSerializer(GroupSummaryDto.serializer()), groups)
-        }.getOrNull() ?: return
-        prefs.edit().putString(KEY_GROUPS, encoded).apply()
+        // Offload JSON serialization & disk write off the Main UI thread so frames never drop
+        ioScope.launch {
+            val encoded = runCatching {
+                json.encodeToString(ListSerializer(GroupSummaryDto.serializer()), groups)
+            }.getOrNull() ?: return@launch
+            prefs.edit().putString(KEY_GROUPS, encoded).apply()
+        }
     }
 
     fun getGroupBundle(groupId: String): CachedGroupBundle? {
@@ -67,10 +75,13 @@ class LocalCacheStore(context: Context) {
 
     fun saveGroupBundle(groupId: String, bundle: CachedGroupBundle) {
         memoryBundles[groupId] = bundle
-        val encoded = runCatching {
-            json.encodeToString(CachedGroupBundle.serializer(), bundle)
-        }.getOrNull() ?: return
-        prefs.edit().putString("$KEY_GROUP_PREFIX$groupId", encoded).apply()
+        // Offload JSON serialization & disk write off the Main UI thread so scrolling stays 60/120 fps
+        ioScope.launch {
+            val encoded = runCatching {
+                json.encodeToString(CachedGroupBundle.serializer(), bundle)
+            }.getOrNull() ?: return@launch
+            prefs.edit().putString("$KEY_GROUP_PREFIX$groupId", encoded).apply()
+        }
     }
 
     fun clearAll() {

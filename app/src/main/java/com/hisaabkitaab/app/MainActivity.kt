@@ -134,9 +134,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Ask for OS Notification permission (Android 13+) and register FCM push token whenever signed in
+            // Ask for OS Notification permission (Android 13+) and sync FCM token AFTER first frames settle
             LaunchedEffect(currentUser?.id) {
                 if (currentUser != null && sessionStore.getAccessToken() != null) {
+                    delay(900L)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         val granted = ContextCompat.checkSelfPermission(
                             this@MainActivity,
@@ -161,9 +162,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Silent background verification of stateless persistent JWT (never signs out on network error)
+            // Silent staggered verification of stateless persistent JWT so frame 1 paints at full speed
             LaunchedEffect(Unit) {
                 if (sessionStore.getAccessToken() != null) {
+                    delay(250L)
                     try {
                         val res = api.me()
                         currentUser = res.user

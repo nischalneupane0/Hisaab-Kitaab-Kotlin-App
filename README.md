@@ -15,7 +15,7 @@ Native **Kotlin + Jetpack Compose** Android app for **Hisaab Kitaab**, built for
   <a href="https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest">
     <img src="https://img.shields.io/github/downloads/nischalneupane0/Hisaab-Kitaab-Kotlin-App/total?style=for-the-badge&color=0E7A55&label=Downloads" alt="Downloads" />
   </a>
-  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0+" />
+  <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0+" />
   <img src="https://img.shields.io/badge/Kotlin-2.1-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin 2.1" />
   <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
 </p>
@@ -24,7 +24,7 @@ Native **Kotlin + Jetpack Compose** Android app for **Hisaab Kitaab**, built for
 
 <p>
   <a href="https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest/download/Hisaab-Kitaab-v1.0.0.apk">
-    <img src="https://img.shields.io/badge/Download%20Signed%20APK-v1.0.0%20(24%20MB)-0E7A55?style=for-the-badge&logo=android&logoColor=white" alt="Download Signed APK" height="44" />
+    <img src="https://img.shields.io/badge/Download%20Signed%20APK-v1.0.0%20(12.1%20MB)-0E7A55?style=for-the-badge&logo=android&logoColor=white" alt="Download Signed APK" height="44" />
   </a>
   &nbsp;
   <a href="https://mero-hisaabkitaab.vercel.app">
@@ -43,7 +43,7 @@ Native **Kotlin + Jetpack Compose** Android app for **Hisaab Kitaab**, built for
 ## Quick Download & Install
 
 > [!TIP]
-> **Direct APK Download:** Tap **[Hisaab-Kitaab-v1.0.0.apk](https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest/download/Hisaab-Kitaab-v1.0.0.apk)** directly from your Android phone (Android 8.0 / API 26 or newer).
+> **Direct APK Download:** Tap **[Hisaab-Kitaab-v1.0.0.apk](https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest/download/Hisaab-Kitaab-v1.0.0.apk)** directly from your Android phone (Android 7.0 / API 24 or newer).
 
 1. Download **`Hisaab-Kitaab-v1.0.0.apk`** using the green button above (or from [GitHub Releases](https://github.com/nischalneupane0/Hisaab-Kitaab-Kotlin-App/releases/latest)).
 2. Open the APK file and allow **Install unknown apps** for your browser or file manager if prompted.

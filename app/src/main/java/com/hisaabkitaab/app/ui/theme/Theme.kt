@@ -1,9 +1,10 @@
 package com.hisaabkitaab.app.ui.theme
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -13,8 +14,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -81,6 +84,7 @@ val HisaabTypography = Typography(
 @Immutable
 data class HisaabColors(
     val isDark: Boolean,
+    val darkProgress: Float,
     val crimson: Color,
     val crimsonDark: Color,
     val crimsonSoft: Color,
@@ -102,6 +106,7 @@ data class HisaabColors(
 
 val LightHisaabColors = HisaabColors(
     isDark = false,
+    darkProgress = 0f,
     crimson = Color(0xFFB3202E),
     crimsonDark = Color(0xFF8C1622),
     crimsonSoft = Color(0xFFFCE8EA),
@@ -123,6 +128,7 @@ val LightHisaabColors = HisaabColors(
 
 val DarkHisaabColors = HisaabColors(
     isDark = true,
+    darkProgress = 1f,
     crimson = Color(0xFFD92B3E),
     crimsonDark = Color(0xFFA31B2A),
     crimsonSoft = Color(0xFF421820),
@@ -145,43 +151,8 @@ val DarkHisaabColors = HisaabColors(
 val LocalHisaabColors = compositionLocalOf { LightHisaabColors }
 val LocalCalendarSystem = staticCompositionLocalOf { CalendarSystem.AD }
 
-@Composable
-private fun animateThemeColor(target: Color): Color {
-    val color by animateColorAsState(
-        targetValue = target,
-        animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing),
-        label = "themeColor",
-    )
-    return color
-}
-
-@Composable
-fun HisaabKitaabTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit,
-) {
-    val target = if (darkTheme) DarkHisaabColors else LightHisaabColors
-    val hk = HisaabColors(
-        isDark = darkTheme,
-        crimson = animateThemeColor(target.crimson),
-        crimsonDark = animateThemeColor(target.crimsonDark),
-        crimsonSoft = animateThemeColor(target.crimsonSoft),
-        crimsonText = animateThemeColor(target.crimsonText),
-        settled = animateThemeColor(target.settled),
-        settledSoft = animateThemeColor(target.settledSoft),
-        settledText = animateThemeColor(target.settledText),
-        brass = animateThemeColor(target.brass),
-        brassSoft = animateThemeColor(target.brassSoft),
-        brassText = animateThemeColor(target.brassText),
-        canvas = animateThemeColor(target.canvas),
-        card = animateThemeColor(target.card),
-        cardAlt = animateThemeColor(target.cardAlt),
-        border = animateThemeColor(target.border),
-        inkPrimary = animateThemeColor(target.inkPrimary),
-        inkSecondary = animateThemeColor(target.inkSecondary),
-        inkMuted = animateThemeColor(target.inkMuted),
-    )
-    val m3Scheme = if (darkTheme) {
+private fun buildM3ColorScheme(hk: HisaabColors, darkTheme: Boolean): ColorScheme =
+    if (darkTheme) {
         darkColorScheme(
             primary = hk.crimson,
             onPrimary = Color.White,
@@ -229,6 +200,55 @@ fun HisaabKitaabTheme(
             outline = hk.border,
             outlineVariant = hk.border.copy(alpha = 0.6f),
         )
+    }
+
+private val LightM3ColorScheme = buildM3ColorScheme(LightHisaabColors, darkTheme = false)
+private val DarkM3ColorScheme = buildM3ColorScheme(DarkHisaabColors, darkTheme = true)
+
+private fun lerpHisaabColors(darkTheme: Boolean, t: Float): HisaabColors {
+    if (t <= 0.001f) return LightHisaabColors
+    if (t >= 0.999f) return DarkHisaabColors
+    return HisaabColors(
+        isDark = darkTheme,
+        darkProgress = t,
+        crimson = lerp(LightHisaabColors.crimson, DarkHisaabColors.crimson, t),
+        crimsonDark = lerp(LightHisaabColors.crimsonDark, DarkHisaabColors.crimsonDark, t),
+        crimsonSoft = lerp(LightHisaabColors.crimsonSoft, DarkHisaabColors.crimsonSoft, t),
+        crimsonText = lerp(LightHisaabColors.crimsonText, DarkHisaabColors.crimsonText, t),
+        settled = lerp(LightHisaabColors.settled, DarkHisaabColors.settled, t),
+        settledSoft = lerp(LightHisaabColors.settledSoft, DarkHisaabColors.settledSoft, t),
+        settledText = lerp(LightHisaabColors.settledText, DarkHisaabColors.settledText, t),
+        brass = lerp(LightHisaabColors.brass, DarkHisaabColors.brass, t),
+        brassSoft = lerp(LightHisaabColors.brassSoft, DarkHisaabColors.brassSoft, t),
+        brassText = lerp(LightHisaabColors.brassText, DarkHisaabColors.brassText, t),
+        canvas = lerp(LightHisaabColors.canvas, DarkHisaabColors.canvas, t),
+        card = lerp(LightHisaabColors.card, DarkHisaabColors.card, t),
+        cardAlt = lerp(LightHisaabColors.cardAlt, DarkHisaabColors.cardAlt, t),
+        border = lerp(LightHisaabColors.border, DarkHisaabColors.border, t),
+        inkPrimary = lerp(LightHisaabColors.inkPrimary, DarkHisaabColors.inkPrimary, t),
+        inkSecondary = lerp(LightHisaabColors.inkSecondary, DarkHisaabColors.inkSecondary, t),
+        inkMuted = lerp(LightHisaabColors.inkMuted, DarkHisaabColors.inkMuted, t),
+    )
+}
+
+@Composable
+fun HisaabKitaabTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit,
+) {
+    // Single scalar animator replaces 17 per-color Animatables — zero allocation at rest & buttery on older CPUs
+    val darkProgress by animateFloatAsState(
+        targetValue = if (darkTheme) 1f else 0f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "themeDarkProgress",
+    )
+    val hk = remember(darkTheme, darkProgress) { lerpHisaabColors(darkTheme, darkProgress) }
+    val m3Scheme = remember(darkTheme, darkProgress) {
+        when {
+            darkProgress <= 0.001f -> LightM3ColorScheme
+            darkProgress >= 0.999f -> DarkM3ColorScheme
+            else -> buildM3ColorScheme(hk, darkTheme)
+        }
     }
 
     CompositionLocalProvider(LocalHisaabColors provides hk) {

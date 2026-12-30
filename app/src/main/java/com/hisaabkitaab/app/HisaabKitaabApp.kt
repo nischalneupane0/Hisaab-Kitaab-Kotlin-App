@@ -25,10 +25,10 @@ class HisaabKitaabApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        HisaabPushManager.ensureNotificationChannels(this)
-        // Pre-warm SharedPreferences, cached groups, and OkHttp/TLS off the main UI thread
-        // so the first frame draws immediately when the user taps the app icon.
+        // Keep Application.onCreate() sub-millisecond: move SharedPreferences warm-up,
+        // notification channel setup, and OkHttp/TLS initialization off the main UI thread.
         appScope.launch {
+            HisaabPushManager.ensureNotificationChannels(this@HisaabKitaabApp)
             sessionStore.warmUp()
             cacheStore.warmUp()
             apiClient.httpClient
@@ -38,18 +38,20 @@ class HisaabKitaabApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
             .okHttpClient { apiClient.httpClient }
+            .allowRgb565(true) // Halves decoded RAM for opaque covers & avatars on older/low-RAM phones
+            .bitmapFactoryMaxParallelism(2) // Keeps UI frames smooth on 4-core budget CPUs
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
+                    .maxSizePercent(0.16)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "image_cache"))
-                    .maxSizeBytes(50L * 1024 * 1024) // 50 MB image cache for avatars & covers
+                    .maxSizeBytes(40L * 1024 * 1024) // 40 MB image cache for avatars & covers
                     .build()
             }
-            .crossfade(120)
+            .crossfade(80)
             .respectCacheHeaders(false) // Immutable versioned URLs (?v=...) + Google avatars stay cached
             .build()
 
