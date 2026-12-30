@@ -10,7 +10,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,7 +31,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
-import com.hisaabkitaab.app.core.media.CoverImageCompressor
+import coil.request.ImageRequest
+import com.hisaabkitaab.app.core.media.CompressedCoverImage
 import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.model.PaymentQrDto
 import com.hisaabkitaab.app.data.model.UserDto
@@ -41,6 +41,7 @@ import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.MemberAvatar
 import com.hisaabkitaab.app.ui.components.OfflineModeBanner
 import com.hisaabkitaab.app.ui.components.PaymentMethodLogo
+import com.hisaabkitaab.app.ui.components.QrCropDialog
 import com.hisaabkitaab.app.ui.components.ToastKind
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
@@ -94,9 +95,9 @@ fun MyPaymentQrsScreen(
     }
     var loading by remember { mutableStateOf(cachedQrs == null) }
     var uploadingMethod by remember { mutableStateOf<String?>(null) }
-    var uploadingStage by remember { mutableStateOf("Compressing...") }
     var removingMethod by remember { mutableStateOf<String?>(null) }
     var pendingPickMethod by remember { mutableStateOf<String?>(null) }
+    var pendingCrop by remember { mutableStateOf<Pair<QrPlatformSpec, Uri>?>(null) }
     var confirmRemoveSpec by remember { mutableStateOf<QrPlatformSpec?>(null) }
     var previewSpecAndUrl by remember { mutableStateOf<Pair<QrPlatformSpec, String>?>(null) }
 
@@ -132,30 +133,24 @@ fun MyPaymentQrsScreen(
         if (isOnline) refreshQrs() else loading = false
     }
 
-    fun handlePickedQrUri(methodId: String, uri: Uri) {
-        if (!requireOnline("upload a payment QR")) return
-        val label = QR_PLATFORMS.firstOrNull { it.id == methodId }?.label ?: methodId
-        uploadingMethod = methodId
-        uploadingStage = "Compressing..."
+    fun uploadCroppedQr(spec: QrPlatformSpec, compressed: CompressedCoverImage) {
+        if (!requireOnline("upload your ${spec.label} QR")) return
+        uploadingMethod = spec.id
         scope.launch {
             try {
-                val compressed = CoverImageCompressor.compressPaymentQrUri(context, uri)
-                    ?: throw IllegalStateException("Could not read or compress that image.")
-                uploadingStage = "Uploading..."
-                val res = api.uploadMyPaymentQr(methodId, compressed.bytes, compressed.mimeType)
-                val updatedMap = qrsByMethod + (methodId to res.qr)
+                val res = api.uploadMyPaymentQr(spec.id, compressed.bytes, compressed.mimeType)
+                val updatedMap = qrsByMethod + (spec.id to res.qr)
                 qrsByMethod = updatedMap
                 cacheStore.saveMyPaymentQrs(updatedMap.values.toList())
-                val kb = (res.qr.sizeBytes / 1024).coerceAtLeast(1)
                 toast.show(
-                    title = "$label QR saved!",
-                    body = "Compressed to $kb KB. Friends can now scan it during Settle Up.",
+                    title = "${spec.label} QR saved!",
+                    body = "Friends can now scan it during Settle Up.",
                     kind = ToastKind.SUCCESS,
                 )
             } catch (e: Exception) {
                 toast.show(
                     title = "Upload failed",
-                    body = e.message ?: "Could not upload $label QR.",
+                    body = e.message ?: "Could not upload ${spec.label} QR.",
                     kind = ToastKind.ERROR,
                 )
             } finally {
@@ -170,7 +165,10 @@ fun MyPaymentQrsScreen(
         val method = pendingPickMethod
         pendingPickMethod = null
         if (uri != null && method != null) {
-            handlePickedQrUri(method, uri)
+            val spec = QR_PLATFORMS.firstOrNull { it.id == method }
+            if (spec != null) {
+                pendingCrop = spec to uri
+            }
         }
     }
 
@@ -335,13 +333,12 @@ fun MyPaymentQrsScreen(
                                             color = hk.inkPrimary,
                                         )
                                         if (qrDto != null) {
-                                            val kb = (qrDto.sizeBytes / 1024).coerceAtLeast(1)
                                             Surface(
                                                 color = hk.settledSoft,
                                                 shape = RoundedCornerShape(999.dp),
                                             ) {
                                                 Text(
-                                                    text = "Ready · $kb KB",
+                                                    text = "Saved",
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = hk.settledText,
@@ -358,6 +355,12 @@ fun MyPaymentQrsScreen(
                                 }
 
                                 if (!resolvedUrl.isNullOrBlank()) {
+                                    val thumbReq = remember(resolvedUrl) {
+                                        ImageRequest.Builder(context)
+                                            .data(resolvedUrl)
+                                            .crossfade(false)
+                                            .build()
+                                    }
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
@@ -369,7 +372,7 @@ fun MyPaymentQrsScreen(
                                             .padding(4.dp),
                                     ) {
                                         AsyncImage(
-                                            model = resolvedUrl,
+                                            model = thumbReq,
                                             contentDescription = "${spec.label} QR preview",
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier.fillMaxSize(),
@@ -423,7 +426,7 @@ fun MyPaymentQrsScreen(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = uploadingStage,
+                                            text = "Uploading...",
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Bold,
                                         )
@@ -480,36 +483,24 @@ fun MyPaymentQrsScreen(
                 }
             }
 
-            // Privacy & Compression Note
-            Surface(
-                color = hk.cardAlt,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, hk.border.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(
-                        Icons.Rounded.VerifiedUser,
-                        contentDescription = null,
-                        tint = hk.settledText,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Every QR photo is automatically compressed on your phone before uploading to keep storage lean, and is visible only to friends inside your groups during Settle Up.",
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        color = hk.inkSecondary,
-                    )
-                }
-            }
-
             Spacer(Modifier.height(8.dp))
         }
+    }
+
+    // Interactive 1:1 Square QR Cropper
+    val cropTarget = pendingCrop
+    if (cropTarget != null) {
+        val (spec, uri) = cropTarget
+        QrCropDialog(
+            imageUri = uri,
+            platformLabel = spec.label,
+            confirmLabel = "Upload QR",
+            onDismiss = { pendingCrop = null },
+            onCropped = { compressed ->
+                pendingCrop = null
+                uploadCroppedQr(spec, compressed)
+            },
+        )
     }
 
     // Full-Screen White-Backed QR Viewer

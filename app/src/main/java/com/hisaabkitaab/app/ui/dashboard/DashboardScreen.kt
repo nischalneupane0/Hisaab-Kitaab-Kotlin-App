@@ -436,12 +436,6 @@ fun DashboardScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Icon(
-                            Icons.Rounded.QrCode2,
-                            contentDescription = "My Payment QRs",
-                            tint = Color(0xFFF6D277),
-                            modifier = Modifier.size(20.dp),
-                        )
                     }
                 }
 
@@ -688,12 +682,6 @@ fun DashboardScreen(
                             unselectedIconColor = hk.crimsonText,
                             unselectedTextColor = hk.crimsonText,
                         ),
-                    )
-                    Text(
-                        text = "Hisaab Kitaab v${BuildConfig.VERSION_NAME}",
-                        fontSize = 11.sp,
-                        color = hk.inkMuted,
-                        modifier = Modifier.padding(start = 16.dp, bottom = 4.dp),
                     )
                 }
             }

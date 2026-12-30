@@ -364,7 +364,7 @@ fun CoverCropDialog(
                                 if (compressed != null) {
                                     onCropped(compressed)
                                 } else {
-                                    loadError = "Failed to compress image. Please try another photo."
+                                    loadError = "Failed to crop image. Please try another photo."
                                 }
                             }
                         },
@@ -384,7 +384,7 @@ fun CoverCropDialog(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Compressing...", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                            Text("Saving...", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                         } else {
                             Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))

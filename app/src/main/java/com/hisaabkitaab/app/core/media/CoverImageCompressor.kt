@@ -84,6 +84,8 @@ object CoverImageCompressor {
 
     const val QR_PRIMARY_MAX_EDGE = 960
     const val QR_FALLBACK_MAX_EDGE = 768
+    const val QR_CROP_PRIMARY_SIZE = 900
+    const val QR_CROP_FALLBACK_SIZE = 720
     const val QR_SOFT_TARGET_BYTES = 110 * 1024 // Crisp scannable QR target (~30-110 KB)
     const val QR_HARD_MAX_BYTES = 180 * 1024    // Well below the 260 KB API ceiling
 
@@ -93,6 +95,75 @@ object CoverImageCompressor {
     private const val FALLBACK_MIN_QUALITY = 56
     private const val QR_MAX_QUALITY = 86
     private const val QR_MIN_QUALITY = 64
+
+    /**
+     * Crops a user-framed 1:1 square QR region from [source] and silently compresses it on
+     * [Dispatchers.IO] into a crisp white-backed WebP (or JPEG fallback) under 110 KB.
+     */
+    suspend fun cropAndCompressQrFromTransform(
+        source: Bitmap,
+        totalScale: Float,
+        cropSizePx: Float,
+        offsetX: Float,
+        offsetY: Float,
+    ): CompressedCoverImage? = withContext(Dispatchers.IO) {
+        runCatching {
+            if (source.isRecycled || totalScale <= 0f) return@runCatching null
+            val bounds = computeCropPixelBounds(
+                bitmapWidth = source.width,
+                bitmapHeight = source.height,
+                totalScale = totalScale,
+                cropWidthPx = cropSizePx,
+                cropHeightPx = cropSizePx,
+                offsetX = offsetX,
+                offsetY = offsetY,
+            ) ?: return@runCatching null
+            val srcRect = Rect(bounds[0], bounds[1], bounds[2], bounds[3])
+
+            val primaryQr = renderQrCroppedBitmap(source, srcRect, QR_CROP_PRIMARY_SIZE)
+            val primaryResult = try {
+                compressBitmapAdaptive(
+                    bitmap = primaryQr,
+                    minQuality = QR_MIN_QUALITY,
+                    maxQuality = QR_MAX_QUALITY,
+                    softTargetBytes = QR_SOFT_TARGET_BYTES,
+                )
+            } finally {
+                primaryQr.recycle()
+            }
+
+            if (primaryResult != null && primaryResult.sizeBytes <= QR_HARD_MAX_BYTES) {
+                return@runCatching primaryResult
+            }
+
+            val fallbackQr = renderQrCroppedBitmap(source, srcRect, QR_CROP_FALLBACK_SIZE)
+            val fallbackResult = try {
+                compressBitmapAdaptive(
+                    bitmap = fallbackQr,
+                    minQuality = 58,
+                    maxQuality = 82,
+                    softTargetBytes = QR_SOFT_TARGET_BYTES,
+                )
+            } finally {
+                fallbackQr.recycle()
+            }
+
+            fallbackResult ?: primaryResult
+        }.getOrNull()
+    }
+
+    private fun renderQrCroppedBitmap(
+        source: Bitmap,
+        srcRect: Rect,
+        targetSize: Int,
+    ): Bitmap {
+        val output = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        canvas.drawColor(Color.WHITE)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(source, srcRect, Rect(0, 0, targetSize, targetSize), paint)
+        return output
+    }
 
     /**
      * Pure JVM-testable proportional resize math that preserves full aspect ratio
