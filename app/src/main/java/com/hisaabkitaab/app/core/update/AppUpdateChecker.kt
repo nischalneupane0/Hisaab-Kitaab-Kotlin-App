@@ -39,6 +39,7 @@ data class AppUpdateInfo(
     val releaseNotes: String,
     val releasePageUrl: String,
     val apkDownloadUrl: String?,
+    val fallbackApkDownloadUrl: String? = null,
     val apkFileName: String?,
     val apkSizeBytes: Long?,
     val publishedAt: String?,
@@ -69,22 +70,68 @@ private data class GitHubReleaseDto(
     val assets: List<GitHubReleaseAsset> = emptyList(),
 )
 
+@Serializable
+private data class EdgeUpdateDataDto(
+    val tagName: String = "",
+    val name: String = "",
+    val body: String = "",
+    val htmlUrl: String = "",
+    val publishedAt: String? = null,
+    val apkFileName: String? = null,
+    val apkSizeBytes: Long? = null,
+    val apkDownloadUrl: String? = null,
+    val directApkDownloadUrl: String? = null,
+)
+
+@Serializable
+private data class EdgeUpdateEnvelopeDto(
+    val data: EdgeUpdateDataDto? = null,
+)
+
 object AppUpdateChecker {
     private const val REPO = BuildConfig.GITHUB_REPO
+    private val EDGE_LATEST_API = "${BuildConfig.API_BASE_URL.trimEnd('/')}/api/v1/updates/latest"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO/releases/latest"
     private const val RELEASES_LIST_API = "https://api.github.com/repos/$REPO/releases?per_page=1"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO/releases/latest"
     private const val UPDATES_CACHE_DIR = "updates"
 
     /**
-     * Checks GitHub Releases for a newer version than [currentVersion].
-     * Uses the shared OkHttp client with clean offline/error handling.
+     * Checks our Cloudflare Edge release proxy first (avoids regional ISP resets on
+     * release-assets.githubusercontent.com and GitHub API rate limits), with automatic
+     * fallback to the direct GitHub Releases API.
      */
     suspend fun checkForUpdates(
         httpClient: OkHttpClient,
         currentVersion: String = BuildConfig.VERSION_NAME,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         try {
+            val currentClean = normalizeVersion(currentVersion)
+
+            // 1. Prefer Cloudflare Edge proxy (returns edge-streamed APK URL + 60s cached metadata)
+            val edgeRelease = runCatching { fetchFromEdgeProxy(httpClient) }.getOrNull()
+            if (edgeRelease != null && edgeRelease.tagName.isNotBlank()) {
+                val latestClean = normalizeVersion(edgeRelease.tagName)
+                val updateAvailable = isNewerVersion(remoteVersion = latestClean, currentVersion = currentClean)
+                return@withContext UpdateCheckResult.Success(
+                    AppUpdateInfo(
+                        currentVersion = currentClean,
+                        latestVersion = latestClean.ifBlank { edgeRelease.tagName },
+                        releaseTitle = edgeRelease.name.ifBlank { "Hisaab Kitaab v$latestClean" },
+                        releaseNotes = edgeRelease.body.trim(),
+                        releasePageUrl = edgeRelease.htmlUrl.ifBlank { RELEASES_PAGE_URL },
+                        apkDownloadUrl = edgeRelease.apkDownloadUrl ?: edgeRelease.directApkDownloadUrl,
+                        fallbackApkDownloadUrl = edgeRelease.directApkDownloadUrl
+                            ?.takeIf { it != edgeRelease.apkDownloadUrl },
+                        apkFileName = edgeRelease.apkFileName,
+                        apkSizeBytes = edgeRelease.apkSizeBytes?.takeIf { it > 0L },
+                        publishedAt = edgeRelease.publishedAt,
+                        isUpdateAvailable = updateAvailable,
+                    )
+                )
+            }
+
+            // 2. Direct GitHub Releases API fallback
             val release = fetchLatestRelease(httpClient)
                 ?: return@withContext UpdateCheckResult.Error(
                     isOffline = false,
@@ -92,12 +139,14 @@ object AppUpdateChecker {
                 )
 
             val latestClean = normalizeVersion(release.tagName)
-            val currentClean = normalizeVersion(currentVersion)
             val updateAvailable = isNewerVersion(remoteVersion = latestClean, currentVersion = currentClean)
 
             val apkAsset = release.assets.firstOrNull {
                 it.name.endsWith(".apk", ignoreCase = true) && it.browserDownloadUrl.isNotBlank()
             }
+            val edgeProxyApk = if (apkAsset != null && release.tagName.isNotBlank()) {
+                "${BuildConfig.API_BASE_URL.trimEnd('/')}/api/v1/updates/download/${release.tagName.trim()}"
+            } else null
 
             UpdateCheckResult.Success(
                 AppUpdateInfo(
@@ -106,7 +155,8 @@ object AppUpdateChecker {
                     releaseTitle = release.name?.takeIf { it.isNotBlank() } ?: "Hisaab Kitaab v$latestClean",
                     releaseNotes = release.body?.trim().orEmpty(),
                     releasePageUrl = release.htmlUrl.ifBlank { RELEASES_PAGE_URL },
-                    apkDownloadUrl = apkAsset?.browserDownloadUrl,
+                    apkDownloadUrl = edgeProxyApk ?: apkAsset?.browserDownloadUrl,
+                    fallbackApkDownloadUrl = apkAsset?.browserDownloadUrl?.takeIf { it != edgeProxyApk },
                     apkFileName = apkAsset?.name,
                     apkSizeBytes = apkAsset?.size?.takeIf { it > 0L },
                     publishedAt = release.publishedAt,
@@ -126,6 +176,24 @@ object AppUpdateChecker {
         }
     }
 
+    private fun fetchFromEdgeProxy(httpClient: OkHttpClient): EdgeUpdateDataDto? {
+        val req = Request.Builder()
+            .url(EDGE_LATEST_API)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Accept", "application/json")
+            .header("User-Agent", "HisaabKitaab-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return null
+            val raw = res.body?.string().orEmpty()
+            if (raw.isBlank()) return null
+            return HisaabKitaabApp.sharedJson
+                .decodeFromString(EdgeUpdateEnvelopeDto.serializer(), raw)
+                .data
+        }
+    }
+
     /**
      * Streams the signed APK directly into app cache (`cacheDir/updates/`) with real-time progress
      * and clean cancellation support so the user can update entirely in-app.
@@ -136,8 +204,13 @@ object AppUpdateChecker {
         info: AppUpdateInfo,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File = withContext(Dispatchers.IO) {
-        val downloadUrl = info.apkDownloadUrl
-            ?: throw IOException("Release APK download link is missing.")
+        val candidateUrls = listOfNotNull(
+            info.apkDownloadUrl?.takeIf { it.isNotBlank() },
+            info.fallbackApkDownloadUrl?.takeIf { it.isNotBlank() },
+        ).distinct()
+        if (candidateUrls.isEmpty()) {
+            throw IOException("Release APK download link is missing.")
+        }
 
         val updatesDir = File(context.cacheDir, UPDATES_CACHE_DIR).apply { mkdirs() }
         val safeName = (info.apkFileName?.takeIf { it.endsWith(".apk", ignoreCase = true) }
@@ -157,7 +230,7 @@ object AppUpdateChecker {
         // Reuse already-downloaded APK if exact expected size already matches
         val expectedSize = info.apkSizeBytes ?: -1L
         if (expectedSize > 0L && targetFile.exists() && targetFile.length() == expectedSize) {
-            withContext(Dispatchers.Main) { onProgress(expectedSize, expectedSize) }
+            withContext(Dispatchers.Main.immediate) { onProgress(expectedSize, expectedSize) }
             return@withContext targetFile
         }
         if (targetFile.exists()) targetFile.delete()
@@ -174,75 +247,80 @@ object AppUpdateChecker {
             .callTimeout(5, TimeUnit.MINUTES)
             .build()
 
-        val request = Request.Builder()
-            .url(downloadUrl)
-            .cacheControl(CacheControl.FORCE_NETWORK)
-            .header("User-Agent", "HisaabKitaab-Android/${BuildConfig.VERSION_NAME}")
-            .header("Accept", "application/octet-stream")
-            .header("Accept-Encoding", "identity")
-            .build()
+        var lastError: Exception? = null
+        for (url in candidateUrls) {
+            if (tempFile.exists()) tempFile.delete()
+            val request = Request.Builder()
+                .url(url)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("User-Agent", "HisaabKitaab-Android/${BuildConfig.VERSION_NAME}")
+                .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                .header("Accept-Encoding", "identity")
+                .build()
 
-        val call = downloadClient.newCall(request)
-        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause != null) {
-                call.cancel()
-            }
-        }
-        try {
-            call.execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IOException("Download failed (HTTP ${response.code}).")
+            val call = downloadClient.newCall(request)
+            val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    call.cancel()
                 }
-                val body = response.body ?: throw IOException("Empty APK download response.")
-                val contentLength = body.contentLength().takeIf { it > 0L } ?: expectedSize
+            }
+            try {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IOException("Download failed (HTTP ${response.code}).")
+                    }
+                    val body = response.body ?: throw IOException("Empty APK download response.")
+                    val contentLength = body.contentLength().takeIf { it > 0L } ?: expectedSize
 
-                body.byteStream().use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var downloaded = 0L
-                        var lastEmitMs = 0L
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
+                    body.byteStream().use { input ->
+                        FileOutputStream(tempFile).use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            var downloaded = 0L
+                            var lastEmitMs = 0L
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
 
-                            val now = System.currentTimeMillis()
-                            if (lastEmitMs == 0L || now - lastEmitMs >= 60L || (contentLength > 0L && downloaded >= contentLength)) {
-                                lastEmitMs = now
-                                val snapshotDownloaded = downloaded
-                                withContext(Dispatchers.Main.immediate) {
-                                    onProgress(snapshotDownloaded, contentLength)
+                                val now = System.currentTimeMillis()
+                                if (lastEmitMs == 0L || now - lastEmitMs >= 60L || (contentLength > 0L && downloaded >= contentLength)) {
+                                    lastEmitMs = now
+                                    val snapshotDownloaded = downloaded
+                                    withContext(Dispatchers.Main.immediate) {
+                                        onProgress(snapshotDownloaded, contentLength)
+                                    }
                                 }
                             }
+                            output.flush()
                         }
-                        output.flush()
                     }
                 }
-            }
 
-            if (tempFile.length() <= 0L) {
-                throw IOException("Downloaded APK file was empty.")
-            }
-            if (!tempFile.renameTo(targetFile)) {
-                tempFile.copyTo(targetFile, overwrite = true)
+                if (tempFile.length() <= 0L) {
+                    throw IOException("Downloaded APK file was empty.")
+                }
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
+                }
+                val finalSize = targetFile.length()
+                withContext(Dispatchers.Main.immediate) { onProgress(finalSize, finalSize) }
+                return@withContext targetFile
+            } catch (e: CancellationException) {
+                call.cancel()
                 tempFile.delete()
+                throw e
+            } catch (e: Exception) {
+                call.cancel()
+                tempFile.delete()
+                lastError = e
+            } finally {
+                cancelHandle?.dispose()
             }
-            val finalSize = targetFile.length()
-            withContext(Dispatchers.Main.immediate) { onProgress(finalSize, finalSize) }
-            targetFile
-        } catch (e: CancellationException) {
-            call.cancel()
-            tempFile.delete()
-            throw e
-        } catch (e: Exception) {
-            call.cancel()
-            tempFile.delete()
-            throw e
-        } finally {
-            cancelHandle?.dispose()
         }
+        throw (lastError ?: IOException("Unable to download update."))
     }
 
     fun canInstallPackages(context: Context): Boolean {

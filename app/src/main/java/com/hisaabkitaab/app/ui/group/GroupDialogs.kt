@@ -2689,6 +2689,21 @@ fun CustomDateRangePickerDialog(
         clampDate(maxDate.minusDays(29))
     }
 
+    val headerGradient = if (hk.isDark) {
+        Brush.horizontalGradient(listOf(Color(0xFF8C1622), Color(0xFF630D17)))
+    } else {
+        Brush.horizontalGradient(listOf(hk.crimson, hk.crimsonDark))
+    }
+    val activeCardBg = if (hk.isDark) hk.card else Color.White
+    val activeCardBorder = if (hk.isDark) Color(0xFFFF8A96).copy(alpha = 0.8f) else Color.White
+    val activeLabelColor = if (hk.isDark) Color(0xFFFF8A96) else Color(0xFFA31826)
+    val activeDateColor = if (hk.isDark) Color.White else Color(0xFF1A1412)
+    val inactiveCardBg = if (hk.isDark) Color.Black.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.18f)
+    val rangeBandBg = if (hk.isDark) Color(0xFF5C1E27) else hk.crimsonSoft
+    val inRangeTextColor = if (hk.isDark) Color(0xFFFFDDE1) else hk.crimsonText
+    val endpointCircleBg = if (hk.isDark) Color(0xFFE5394A) else hk.crimson
+    val saturdayTextColor = if (hk.isDark) Color(0xFFFF7A87) else hk.crimsonText
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -2707,7 +2722,7 @@ fun CustomDateRangePickerDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(hk.crimson)
+                        .background(headerGradient)
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -2721,17 +2736,17 @@ fun CustomDateRangePickerDialog(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.9.sp,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = Color.White.copy(alpha = 0.9f),
                         )
                         Text(
                             text = if (isBs) "Last 3 months · BS" else "Last 3 months · AD",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = 0.92f),
                         )
                     }
 
-                    // From -> To Interactive Endpoint Cards
+                    // From -> To Interactive Endpoint Cards (high contrast in both Light & Dark modes)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2742,8 +2757,12 @@ fun CustomDateRangePickerDialog(
                                 pickingEnd = false
                                 jumpCalendarTo(startDate)
                             },
-                            color = if (!pickingEnd) Color.White else Color.White.copy(alpha = 0.16f),
+                            color = if (!pickingEnd) activeCardBg else inactiveCardBg,
                             shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                width = if (!pickingEnd) 1.5.dp else 1.dp,
+                                color = if (!pickingEnd) activeCardBorder else Color.White.copy(alpha = 0.28f),
+                            ),
                             modifier = Modifier.weight(1f),
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -2752,13 +2771,13 @@ fun CustomDateRangePickerDialog(
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 0.7.sp,
-                                    color = if (!pickingEnd) hk.crimsonText else Color.White.copy(alpha = 0.8f),
+                                    color = if (!pickingEnd) activeLabelColor else Color.White.copy(alpha = 0.85f),
                                 )
                                 Text(
                                     text = NepaliDateConverter.formatLocalDate(startDate, calendarSystem),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (!pickingEnd) hk.inkPrimary else Color.White,
+                                    color = if (!pickingEnd) activeDateColor else Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -2768,7 +2787,7 @@ fun CustomDateRangePickerDialog(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.85f),
+                            tint = Color.White.copy(alpha = 0.9f),
                             modifier = Modifier.size(16.dp),
                         )
 
@@ -2777,8 +2796,12 @@ fun CustomDateRangePickerDialog(
                                 pickingEnd = true
                                 jumpCalendarTo(endDate)
                             },
-                            color = if (pickingEnd) Color.White else Color.White.copy(alpha = 0.16f),
+                            color = if (pickingEnd) activeCardBg else inactiveCardBg,
                             shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                width = if (pickingEnd) 1.5.dp else 1.dp,
+                                color = if (pickingEnd) activeCardBorder else Color.White.copy(alpha = 0.28f),
+                            ),
                             modifier = Modifier.weight(1f),
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -2787,13 +2810,13 @@ fun CustomDateRangePickerDialog(
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 0.7.sp,
-                                    color = if (pickingEnd) hk.crimsonText else Color.White.copy(alpha = 0.8f),
+                                    color = if (pickingEnd) activeLabelColor else Color.White.copy(alpha = 0.85f),
                                 )
                                 Text(
                                     text = NepaliDateConverter.formatLocalDate(endDate, calendarSystem),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (pickingEnd) hk.inkPrimary else Color.White,
+                                    color = if (pickingEnd) activeDateColor else Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -2944,7 +2967,7 @@ fun CustomDateRangePickerDialog(
                                     text = wd,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (idx == 6) hk.crimsonText else hk.inkMuted,
+                                    color = if (idx == 6) saturdayTextColor else hk.inkSecondary,
                                 )
                             }
                         }
@@ -2979,9 +3002,9 @@ fun CustomDateRangePickerDialog(
                                             .height(36.dp)
                                             .background(
                                                 when {
-                                                    isInRange -> hk.crimsonSoft
-                                                    isStart && endDate.isAfter(startDate) -> hk.crimsonSoft
-                                                    isEnd && endDate.isAfter(startDate) -> hk.crimsonSoft
+                                                    isInRange -> rangeBandBg
+                                                    isStart && endDate.isAfter(startDate) -> rangeBandBg
+                                                    isEnd && endDate.isAfter(startDate) -> rangeBandBg
                                                     else -> Color.Transparent
                                                 },
                                                 shape = when {
@@ -2990,7 +3013,7 @@ fun CustomDateRangePickerDialog(
                                                     else -> RoundedCornerShape(0.dp)
                                                 },
                                             )
-                                            .clickable(enabled = !isDisabled && cellDate != null) {
+                                            .clickable(enabled = !isDisabled) {
                                                 cellDate?.let { handleDayTap(it) }
                                             },
                                     ) {
@@ -3001,27 +3024,27 @@ fun CustomDateRangePickerDialog(
                                                 .clip(CircleShape)
                                                 .background(
                                                     when {
-                                                        isEndpoint && !isDisabled -> hk.crimson
+                                                        isEndpoint && !isDisabled -> endpointCircleBg
                                                         isToday && !isInRange -> hk.settledSoft
                                                         else -> Color.Transparent
                                                     }
                                                 )
                                                 .then(
                                                     if (isToday && !isEndpoint) {
-                                                        Modifier.border(1.3.dp, hk.settled, CircleShape)
+                                                        Modifier.border(1.4.dp, hk.settledText, CircleShape)
                                                     } else Modifier
                                                 ),
                                         ) {
                                             Text(
                                                 text = "$dayNum",
                                                 fontSize = 12.5.sp,
-                                                fontWeight = if (isEndpoint || isToday) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                fontWeight = if (isEndpoint || isToday || isInRange) FontWeight.ExtraBold else FontWeight.SemiBold,
                                                 color = when {
-                                                    isDisabled -> hk.inkMuted.copy(alpha = 0.28f)
+                                                    isDisabled -> hk.inkMuted.copy(alpha = 0.32f)
                                                     isEndpoint -> Color.White
-                                                    isInRange -> hk.crimsonText
+                                                    isInRange -> inRangeTextColor
                                                     isToday -> hk.settledText
-                                                    isSaturday -> hk.crimsonText
+                                                    isSaturday -> saturdayTextColor
                                                     else -> hk.inkPrimary
                                                 },
                                             )
@@ -3034,8 +3057,8 @@ fun CustomDateRangePickerDialog(
 
                     Text(
                         text = if (pickingEnd) "Now tap an end date (or Apply for single day)" else "Tap a start date, then an end date",
-                        fontSize = 11.sp,
-                        color = hk.inkMuted,
+                        fontSize = 11.5.sp,
+                        color = hk.inkSecondary,
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
