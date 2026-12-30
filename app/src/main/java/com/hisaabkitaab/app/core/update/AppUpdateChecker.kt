@@ -11,16 +11,19 @@ import com.hisaabkitaab.app.BuildConfig
 import com.hisaabkitaab.app.HisaabKitaabApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 @Immutable
 data class ReleaseNotePoint(
@@ -160,13 +163,31 @@ object AppUpdateChecker {
         if (targetFile.exists()) targetFile.delete()
         if (tempFile.exists()) tempFile.delete()
 
-        val request = Request.Builder()
-            .url(downloadUrl)
-            .header("User-Agent", "HisaabKitaab-Android/${BuildConfig.VERSION_NAME}")
-            .header("Accept", "application/octet-stream")
+        val downloadClient = httpClient.newBuilder()
+            .cache(null) // Never tee or lock a 12+ MB binary APK inside the shared 15 MB API http_cache
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.MINUTES)
             .build()
 
-        val call = httpClient.newCall(request)
+        val request = Request.Builder()
+            .url(downloadUrl)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("User-Agent", "HisaabKitaab-Android/${BuildConfig.VERSION_NAME}")
+            .header("Accept", "application/octet-stream")
+            .header("Accept-Encoding", "identity")
+            .build()
+
+        val call = downloadClient.newCall(request)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                call.cancel()
+            }
+        }
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
@@ -188,10 +209,10 @@ object AppUpdateChecker {
                             downloaded += read
 
                             val now = System.currentTimeMillis()
-                            if (now - lastEmitMs >= 80L || (contentLength > 0L && downloaded >= contentLength)) {
+                            if (lastEmitMs == 0L || now - lastEmitMs >= 60L || (contentLength > 0L && downloaded >= contentLength)) {
                                 lastEmitMs = now
                                 val snapshotDownloaded = downloaded
-                                withContext(Dispatchers.Main) {
+                                withContext(Dispatchers.Main.immediate) {
                                     onProgress(snapshotDownloaded, contentLength)
                                 }
                             }
@@ -209,7 +230,7 @@ object AppUpdateChecker {
                 tempFile.delete()
             }
             val finalSize = targetFile.length()
-            withContext(Dispatchers.Main) { onProgress(finalSize, finalSize) }
+            withContext(Dispatchers.Main.immediate) { onProgress(finalSize, finalSize) }
             targetFile
         } catch (e: CancellationException) {
             call.cancel()
@@ -219,6 +240,8 @@ object AppUpdateChecker {
             call.cancel()
             tempFile.delete()
             throw e
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 

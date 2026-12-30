@@ -11,6 +11,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -1362,55 +1363,95 @@ fun DashboardScreen(
                     ) {
                         when {
                             updateDownloading -> {
+                                val targetFrac = progressFraction ?: 0f
+                                val animatedProgress by animateFloatAsState(
+                                    targetValue = targetFrac,
+                                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                    label = "apk_download_progress",
+                                )
+                                val isConnecting = updateDownloadedBytes <= 0L
                                 Surface(
                                     color = hk.cardAlt,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(14.dp)),
+                                        .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp)),
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        if (progressFraction != null) {
-                                            LinearProgressIndicator(
-                                                progress = { progressFraction },
-                                                color = hk.settled,
-                                                trackColor = hk.border.copy(alpha = 0.45f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(8.dp)
-                                                    .clip(RoundedCornerShape(999.dp)),
-                                            )
-                                        } else {
-                                            LinearProgressIndicator(
-                                                color = hk.settled,
-                                                trackColor = hk.border.copy(alpha = 0.45f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(8.dp)
-                                                    .clip(RoundedCornerShape(999.dp)),
-                                            )
-                                        }
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Text(
-                                                text = if (totalLabel != null) "$downloadedLabel / $totalLabel" else downloadedLabel,
-                                                fontSize = 12.sp,
-                                                color = hk.inkSecondary,
-                                                fontWeight = FontWeight.SemiBold,
+                                                text = if (isConnecting) "Connecting to GitHub..." else "Downloading installer...",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = hk.inkPrimary,
                                             )
-                                            if (progressPct != null) {
+                                            if (!isConnecting && progressPct != null) {
                                                 Text(
                                                     text = "$progressPct%",
-                                                    fontSize = 12.sp,
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontSize = 13.sp,
                                                     color = hk.settledText,
                                                     fontWeight = FontWeight.ExtraBold,
                                                 )
                                             }
+                                        }
+
+                                        if (isConnecting || progressFraction == null) {
+                                            LinearProgressIndicator(
+                                                color = hk.settled,
+                                                trackColor = hk.border.copy(alpha = 0.45f),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(9.dp)
+                                                    .clip(RoundedCornerShape(999.dp)),
+                                            )
+                                        } else {
+                                            // Custom smooth capsule bar (zero M3 stop dot or white gap)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(10.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(hk.border.copy(alpha = 0.42f)),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(animatedProgress.coerceIn(0.02f, 1f))
+                                                        .fillMaxHeight()
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(
+                                                            Brush.horizontalGradient(
+                                                                listOf(hk.settled, hk.settledText)
+                                                            )
+                                                        ),
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = if (totalLabel != null) "$downloadedLabel / $totalLabel" else downloadedLabel,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontSize = 11.5.sp,
+                                                color = hk.inkSecondary,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            Text(
+                                                text = "Keep app open",
+                                                fontSize = 11.sp,
+                                                color = hk.inkMuted,
+                                            )
                                         }
                                     }
                                 }
