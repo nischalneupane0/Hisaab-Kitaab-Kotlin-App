@@ -291,17 +291,10 @@ fun MyPaymentQrsScreen(
                         )
                         Text(
                             text = user.email,
-                            color = Color.White.copy(alpha = 0.82f),
+                            color = Color.White.copy(alpha = 0.85f),
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Shown to friends when they settle up with you.",
-                            color = Color(0xFFF6D277),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
@@ -510,7 +503,15 @@ fun MyPaymentQrsScreen(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Shown to friends when they settle up with you.",
+                fontSize = 12.sp,
+                color = hk.inkMuted,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 10.dp),
+            )
         }
     }
 
