@@ -722,17 +722,34 @@ fun AddEditExpenseDialog(
                 },
             )
         } else {
-            val initialMillis = remember(selectedExpenseDate) {
-                selectedExpenseDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+            val initialMillis = remember(selectedExpenseDate, todayDate) {
+                selectedExpenseDate.coerceAtMost(todayDate)
+                    .atStartOfDay(ZoneOffset.UTC)
+                    .toInstant()
+                    .toEpochMilli()
             }
-            val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+            val maxSelectableMillis = remember(todayDate) {
+                todayDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+            }
+            val pickerState = rememberDatePickerState(
+                initialSelectedDateMillis = initialMillis,
+                yearRange = 1918..todayDate.year,
+                selectableDates = object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                        utcTimeMillis <= maxSelectableMillis
+
+                    override fun isSelectableYear(year: Int): Boolean =
+                        year <= todayDate.year
+                },
+            )
             DatePickerDialog(
                 onDismissRequest = { datePickerOpen = false },
                 confirmButton = {
                     TextButton(
                         onClick = {
                             pickerState.selectedDateMillis?.let { millis ->
-                                selectedExpenseDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                                val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                                selectedExpenseDate = picked.coerceAtMost(todayDate)
                             }
                             datePickerOpen = false
                         },
@@ -763,8 +780,8 @@ private fun BsDatePickerDialog(
     val todayBs = remember(todayAd) {
         NepaliDateConverter.adToBs(todayAd) ?: BsDate(2083, 9, 15, "Poush")
     }
-    val initialBs = remember(initialDate) {
-        NepaliDateConverter.adToBs(initialDate) ?: todayBs
+    val initialBs = remember(initialDate, todayAd) {
+        NepaliDateConverter.adToBs(initialDate.coerceAtMost(todayAd)) ?: todayBs
     }
 
     var viewYear by remember(initialBs) { mutableIntStateOf(initialBs.year) }
@@ -784,15 +801,15 @@ private fun BsDatePickerDialog(
         val firstAd = NepaliDateConverter.bsToAd(viewYear, viewMonth, 1)
         if (firstAd == null) 0 else firstAd.dayOfWeek.value % 7
     }
-    val pickedAd = remember(pickedYear, pickedMonth, pickedDay) {
-        NepaliDateConverter.bsToAd(pickedYear, pickedMonth, pickedDay) ?: initialDate
+    val pickedAd = remember(pickedYear, pickedMonth, pickedDay, todayAd) {
+        (NepaliDateConverter.bsToAd(pickedYear, pickedMonth, pickedDay) ?: initialDate).coerceAtMost(todayAd)
     }
     val monthNames = NepaliDateConverter.bsMonthNames
-    val yearOptions = remember {
-        (NepaliDateConverter.MAX_BS_YEAR downTo NepaliDateConverter.MIN_BS_YEAR).toList()
+    val yearOptions = remember(todayBs.year) {
+        (todayBs.year downTo NepaliDateConverter.MIN_BS_YEAR).toList()
     }
     val canPrev = viewYear > NepaliDateConverter.MIN_BS_YEAR || viewMonth > 1
-    val canNext = viewYear < NepaliDateConverter.MAX_BS_YEAR || viewMonth < 12
+    val canNext = viewYear < todayBs.year || (viewYear == todayBs.year && viewMonth < todayBs.month)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -923,17 +940,25 @@ private fun BsDatePickerDialog(
                             ) {
                                 monthNames.forEachIndexed { idx, name ->
                                     val mNum = idx + 1
+                                    val monthInFuture = viewYear == todayBs.year && mNum > todayBs.month
                                     DropdownMenuItem(
+                                        enabled = !monthInFuture,
                                         text = {
                                             Text(
                                                 text = name,
                                                 fontWeight = if (mNum == viewMonth) FontWeight.ExtraBold else FontWeight.Medium,
-                                                color = if (mNum == viewMonth) hk.crimsonText else hk.inkPrimary,
+                                                color = when {
+                                                    monthInFuture -> hk.inkMuted.copy(alpha = 0.35f)
+                                                    mNum == viewMonth -> hk.crimsonText
+                                                    else -> hk.inkPrimary
+                                                },
                                             )
                                         },
                                         onClick = {
-                                            viewMonth = mNum
-                                            monthMenuOpen = false
+                                            if (!monthInFuture) {
+                                                viewMonth = mNum
+                                                monthMenuOpen = false
+                                            }
                                         },
                                     )
                                 }
@@ -982,6 +1007,9 @@ private fun BsDatePickerDialog(
                                         },
                                         onClick = {
                                             viewYear = yr
+                                            if (yr == todayBs.year && viewMonth > todayBs.month) {
+                                                viewMonth = todayBs.month
+                                            }
                                             yearMenuOpen = false
                                         },
                                     )
@@ -1048,6 +1076,9 @@ private fun BsDatePickerDialog(
                                 } else {
                                     val isSelected = viewYear == pickedYear && viewMonth == pickedMonth && dayNum == pickedDay
                                     val isToday = viewYear == todayBs.year && viewMonth == todayBs.month && dayNum == todayBs.day
+                                    val isFuture = viewYear > todayBs.year ||
+                                        (viewYear == todayBs.year && viewMonth > todayBs.month) ||
+                                        (viewYear == todayBs.year && viewMonth == todayBs.month && dayNum > todayBs.day)
                                     val isSaturday = c == 6
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -1057,7 +1088,7 @@ private fun BsDatePickerDialog(
                                             .clip(CircleShape)
                                             .background(
                                                 when {
-                                                    isSelected -> hk.crimson
+                                                    isSelected && !isFuture -> hk.crimson
                                                     isToday -> hk.settledSoft
                                                     else -> Color.Transparent
                                                 }
@@ -1067,7 +1098,7 @@ private fun BsDatePickerDialog(
                                                     Modifier.border(1.5.dp, hk.settled, CircleShape)
                                                 } else Modifier
                                             )
-                                            .clickable {
+                                            .clickable(enabled = !isFuture) {
                                                 pickedYear = viewYear
                                                 pickedMonth = viewMonth
                                                 pickedDay = dayNum
@@ -1078,6 +1109,7 @@ private fun BsDatePickerDialog(
                                             fontSize = 13.sp,
                                             fontWeight = if (isSelected || isToday) FontWeight.ExtraBold else FontWeight.SemiBold,
                                             color = when {
+                                                isFuture -> hk.inkMuted.copy(alpha = 0.28f)
                                                 isSelected -> Color.White
                                                 isToday -> hk.settledText
                                                 isSaturday -> hk.crimsonText
