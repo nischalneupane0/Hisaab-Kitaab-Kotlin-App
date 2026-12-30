@@ -424,8 +424,8 @@ fun DashboardScreen(
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Hisaab ", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = hk.crimsonText)
-                            Text("Kitaab", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = hk.settledText)
+                            Text("Hisaab ", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = hk.brandHisaab)
+                            Text("Kitaab", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = hk.brandKitaab)
                         }
                     }
 
