@@ -318,50 +318,26 @@ fun DashboardScreen(
     }
 
     fun shareLatestApp() {
-        if (sharingApp) return
-        sharingApp = true
-        scope.launch {
-            try {
-                var info = latestReleaseInfo
-                if (info == null && isOnline) {
-                    val res = AppUpdateChecker.checkForUpdates(api.httpClient)
-                    if (res is UpdateCheckResult.Success) {
-                        info = res.info
-                        latestReleaseInfo = info
-                        if (info.isUpdateAvailable) {
-                            availableUpdate = info
-                        }
-                    }
-                }
-                val versionTag = info?.latestVersion?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
-                val directApkUrl = info?.apkDownloadUrl
-                val releaseUrl = AppUpdateChecker.RELEASES_PAGE_URL
-                val shareText = buildString {
-                    append("Split group expenses & settle cleanly in one go with Hisaab Kitaab!\n\n")
-                    if (!directApkUrl.isNullOrBlank()) {
-                        append("Download latest Android app (v$versionTag):\n$directApkUrl\n\n")
-                        append("Latest release page:\n$releaseUrl\n\n")
-                    } else {
-                        append("Download latest Android app (v$versionTag):\n$releaseUrl\n\n")
-                    }
-                    append("Web app:\n${BuildConfig.WEB_APP_ORIGIN}")
-                }
+        val shareUrl = "${BuildConfig.API_BASE_URL.trimEnd('/')}/app"
+        val shareText = buildString {
+            append("Hisaab Kitaab — Split group expenses cleanly with friends & settle up in one go.\n")
+            append("Track live balances, BS/AD dates, and verified eSewa & Khalti by IME receipts.\n")
+            append("Download the Android app: $shareUrl")
+        }
 
-                drawerState.close()
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Hisaab Kitaab v$versionTag — Android App")
-                    putExtra(Intent.EXTRA_TEXT, shareText)
-                }
-                val chooser = Intent.createChooser(sendIntent, "Share Hisaab Kitaab").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(chooser)
-            } catch (_: Exception) {
-                toast.show("Unable to share right now", "Please try again.", ToastKind.ERROR)
-            } finally {
-                sharingApp = false
+        scope.launch { drawerState.close() }
+        runCatching {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Hisaab Kitaab — Android App")
+                putExtra(Intent.EXTRA_TEXT, shareText)
             }
+            val chooser = Intent.createChooser(sendIntent, "Share Hisaab Kitaab").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        }.onFailure {
+            toast.show("Unable to share right now", "Please try again.", ToastKind.ERROR)
         }
     }
 
