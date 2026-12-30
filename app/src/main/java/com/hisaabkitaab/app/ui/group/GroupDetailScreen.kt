@@ -487,25 +487,80 @@ fun GroupDetailScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+        // Precompute flat @Immutable UI models once (zero DecimalFormat, zero date exceptions, zero Map lookups on scroll)
+        val expenseCards = remember(expenses, memberMap, myMemberId, myRole, currency, calendarSystem) {
+            expenses.map { exp ->
+                val cat = getExpenseCategoryUi(exp.category)
+                val formattedDate = NepaliDateConverter.formatDate(exp.expenseDate, calendarSystem)
+                val loggedDate = NepaliDateConverter.formatDate(exp.createdAt, calendarSystem)
+                val firstPayer = exp.payers.firstOrNull()
+                val firstPayerMember = firstPayer?.let { memberMap[it.memberId] }
+                val primaryPayerName = buildString {
+                    append(firstPayerMember?.displayName ?: "?")
+                    if (firstPayer?.memberId == myMemberId) append(" (You)")
+                }
+                val extraPayersCount = (exp.payers.size - 1).coerceAtLeast(0)
+                val primaryPayerAmount = firstPayer?.let { CurrencyFormatter.format(it.amountPaid, currency) } ?: ""
+                val splitTypeLabel = when (exp.splitType.uppercase()) {
+                    "EQUAL" -> "Equal split"
+                    "EXACT" -> "Exact amounts"
+                    "PERCENT" -> "By %"
+                    "SHARES" -> "By shares"
+                    else -> exp.splitType
+                }
+                val maxShown = 3
+                val splitSummary = buildString {
+                    exp.splits.take(maxShown).forEachIndexed { idx, s ->
+                        if (idx > 0) append("  ·  ")
+                        val m = memberMap[s.memberId]
+                        append(m?.displayName?.substringBefore(" ") ?: "?")
+                        if (s.memberId == myMemberId) append(" (You)")
+                        append(' ')
+                        append(CurrencyFormatter.format(s.amountOwed, currency))
+                    }
+                    val rem = exp.splits.size - maxShown
+                    if (rem > 0) {
+                        append("  ·  +$rem more")
+                    }
+                }
+                ExpenseCardUi(
+                    expense = exp,
+                    category = cat,
+                    formattedTotal = CurrencyFormatter.format(exp.totalAmount, currency),
+                    formattedDate = formattedDate,
+                    loggedDate = if (formattedDate != loggedDate) loggedDate else null,
+                    primaryPayerName = primaryPayerName,
+                    primaryPayerAvatarUrl = firstPayerMember?.avatarUrl,
+                    primaryPayerAmount = primaryPayerAmount,
+                    extraPayersCount = extraPayersCount,
+                    splitCount = exp.splits.size,
+                    splitTypeLabel = splitTypeLabel,
+                    splitSummary = splitSummary,
+                    canEdit = exp.createdByMemberId == myMemberId,
+                    canDelete = exp.createdByMemberId == myMemberId || myRole == "ADMIN",
+                )
+            }
+        }
+
         val listState = rememberLazyListState()
 
         // Progressive pagination windows so long groups render instantaneously and scroll at locked 60/120fps
-        var visibleExpensesCount by remember(groupId) { mutableIntStateOf(10) }
-        var visibleSettlementsCount by remember(groupId) { mutableIntStateOf(10) }
-        var visibleActivityCount by remember(groupId) { mutableIntStateOf(15) }
+        var visibleExpensesCount by remember(groupId) { mutableIntStateOf(15) }
+        var visibleSettlementsCount by remember(groupId) { mutableIntStateOf(15) }
+        var visibleActivityCount by remember(groupId) { mutableIntStateOf(20) }
 
         // Reset tab page windows cleanly when switching tabs so tab transitions are instantaneous
         LaunchedEffect(selectedTab, groupId) {
             when (selectedTab) {
-                GroupTab.EXPENSES -> if (visibleExpensesCount > 10) visibleExpensesCount = 10
-                GroupTab.SETTLEMENTS -> if (visibleSettlementsCount > 10) visibleSettlementsCount = 10
-                GroupTab.ACTIVITY -> if (visibleActivityCount > 15) visibleActivityCount = 15
+                GroupTab.EXPENSES -> if (visibleExpensesCount > 15) visibleExpensesCount = 15
+                GroupTab.SETTLEMENTS -> if (visibleSettlementsCount > 15) visibleSettlementsCount = 15
+                GroupTab.ACTIVITY -> if (visibleActivityCount > 20) visibleActivityCount = 20
                 GroupTab.MEMBERS -> Unit
             }
         }
 
-        val visibleExpenses = remember(expenses, visibleExpensesCount) {
-            expenses.take(visibleExpensesCount)
+        val visibleExpenses = remember(expenseCards, visibleExpensesCount) {
+            expenseCards.take(visibleExpensesCount)
         }
         val visibleSettlements = remember(settlements, visibleSettlementsCount) {
             settlements.take(visibleSettlementsCount)
@@ -514,7 +569,7 @@ fun GroupDetailScreen(
             data.activityLogs.take(visibleActivityCount)
         }
 
-        val hasMoreExpenses = expenses.size > visibleExpensesCount
+        val hasMoreExpenses = expenseCards.size > visibleExpensesCount
         val hasMoreSettlements = settlements.size > visibleSettlementsCount
         val hasMoreActivity = data.activityLogs.size > visibleActivityCount
         val hasMoreActiveTab = when (selectedTab) {
@@ -524,23 +579,22 @@ fun GroupDetailScreen(
             GroupTab.MEMBERS -> false
         }
 
-        // Automatically load the next batch smoothly as the user scrolls near the bottom
+        // Seamless prefetch-ahead pagination: appends next page before the user reaches the bottom (zero pause)
         val nearListEnd by remember(listState, hasMoreActiveTab) {
             derivedStateOf {
                 if (!hasMoreActiveTab) return@derivedStateOf false
                 val info = listState.layoutInfo
                 val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 3
+                info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 5
             }
         }
 
         LaunchedEffect(nearListEnd, selectedTab, visibleExpensesCount, visibleSettlementsCount, visibleActivityCount) {
             if (nearListEnd && hasMoreActiveTab) {
-                delay(140L)
                 when (selectedTab) {
-                    GroupTab.EXPENSES -> visibleExpensesCount += 12
-                    GroupTab.SETTLEMENTS -> visibleSettlementsCount += 12
-                    GroupTab.ACTIVITY -> visibleActivityCount += 15
+                    GroupTab.EXPENSES -> visibleExpensesCount += 15
+                    GroupTab.SETTLEMENTS -> visibleSettlementsCount += 15
+                    GroupTab.ACTIVITY -> visibleActivityCount += 20
                     GroupTab.MEMBERS -> Unit
                 }
             }
@@ -1195,27 +1249,19 @@ fun GroupDetailScreen(
                             )
                         }
                     } else {
-                        items(visibleExpenses, key = { it.id }, contentType = { "expense_card" }) { exp ->
-                            val canEdit = exp.createdByMemberId == myMemberId
-                            val canDelete = exp.createdByMemberId == myMemberId || myRole == "ADMIN"
+                        items(visibleExpenses, key = { it.expense.id }, contentType = { "expense_card" }) { ui ->
                             ExpenseRowCard(
-                                exp = exp,
-                                currency = currency,
-                                memberMap = memberMap,
-                                myMemberId = myMemberId,
-                                calendarSystem = calendarSystem,
-                                canEdit = canEdit,
-                                canDelete = canDelete,
-                                onClick = { selectedExpenseDetail = exp },
+                                ui = ui,
+                                onClick = { selectedExpenseDetail = ui.expense },
                                 onEdit = {
                                     if (requireOnline("edit an expense")) {
-                                        editingExpense = exp
+                                        editingExpense = ui.expense
                                         expenseDialogOpen = true
                                     }
                                 },
                                 onDelete = {
                                     if (requireOnline("delete an expense")) {
-                                        expenseToDelete = exp
+                                        expenseToDelete = ui.expense
                                     }
                                 },
                             )
@@ -1223,10 +1269,10 @@ fun GroupDetailScreen(
                         if (hasMoreExpenses) {
                             item(key = "expenses_load_more", contentType = "load_more") {
                                 LoadMoreShimmerCard(
-                                    label = "Loading more expenses (${visibleExpenses.size} of ${expenses.size})...",
+                                    label = "Loading more expenses (${visibleExpenses.size} of ${expenseCards.size})...",
                                     modifier = Modifier
                                         .padding(horizontal = 14.dp)
-                                        .clickable { visibleExpensesCount += 12 },
+                                        .clickable { visibleExpensesCount += 15 },
                                 )
                             }
                         }
@@ -1689,42 +1735,34 @@ private fun TransferRowCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Immutable
+private data class ExpenseCardUi(
+    val expense: ExpenseDto,
+    val category: ExpenseCategoryUi,
+    val formattedTotal: String,
+    val formattedDate: String,
+    val loggedDate: String?,
+    val primaryPayerName: String,
+    val primaryPayerAvatarUrl: String?,
+    val primaryPayerAmount: String,
+    val extraPayersCount: Int,
+    val splitCount: Int,
+    val splitTypeLabel: String,
+    val splitSummary: String,
+    val canEdit: Boolean,
+    val canDelete: Boolean,
+)
+
 @Composable
 private fun ExpenseRowCard(
-    exp: ExpenseDto,
-    currency: String,
-    memberMap: Map<String, GroupMemberDto>,
-    myMemberId: String,
-    calendarSystem: CalendarSystem,
-    canEdit: Boolean,
-    canDelete: Boolean,
+    ui: ExpenseCardUi,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val hk = LocalHisaabColors.current
-    val cat = remember(exp.category) { getExpenseCategoryUi(exp.category) }
-    val payerIds = remember(exp.id, exp.payers) { exp.payers.map { it.memberId }.toSet() }
-    val formattedDate = remember(exp.expenseDate, calendarSystem) {
-        NepaliDateConverter.formatDate(exp.expenseDate, calendarSystem)
-    }
-    val loggedDate = remember(exp.createdAt, calendarSystem) {
-        NepaliDateConverter.formatDate(exp.createdAt, calendarSystem)
-    }
-    val isBackdated = formattedDate != loggedDate
-    val splitTypeLabel = remember(exp.splitType) {
-        when (exp.splitType.uppercase()) {
-            "EQUAL" -> "Equal split"
-            "EXACT" -> "Exact amounts"
-            "PERCENT" -> "By %"
-            "SHARES" -> "By shares"
-            else -> exp.splitType
-        }
-    }
-    val maxInlineSplits = 4
-    val shownSplits = remember(exp.id, exp.splits) { exp.splits.take(maxInlineSplits) }
-    val extraSplitsCount = (exp.splits.size - maxInlineSplits).coerceAtLeast(0)
+    val exp = ui.expense
+    val cat = ui.category
 
     Column(
         modifier = Modifier
@@ -1734,10 +1772,10 @@ private fun ExpenseRowCard(
             .background(hk.card)
             .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp),
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1. Header: Category Icon + Title + Category/Date + Total & Actions
+        // 1. Single-pass Header: Category Icon + Title + Category/Date + Total & Actions
         Row(
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1770,7 +1808,7 @@ private fun ExpenseRowCard(
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                     Text(
-                        formattedDate,
+                        ui.formattedDate,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = hk.inkSecondary,
@@ -1778,9 +1816,9 @@ private fun ExpenseRowCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (isBackdated) {
+                if (ui.loggedDate != null) {
                     Text(
-                        "Logged $loggedDate",
+                        "Logged ${ui.loggedDate}",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = hk.brassText,
@@ -1805,15 +1843,15 @@ private fun ExpenseRowCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    CurrencyFormatter.format(exp.totalAmount, currency),
+                    ui.formattedTotal,
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 15.sp,
                     color = hk.inkPrimary,
                 )
-                if (canEdit || canDelete) {
+                if (ui.canEdit || ui.canDelete) {
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (canEdit) {
+                        if (ui.canEdit) {
                             IconButton(
                                 onClick = onEdit,
                                 modifier = Modifier.size(34.dp),
@@ -1821,7 +1859,7 @@ private fun ExpenseRowCard(
                                 Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = hk.settledText, modifier = Modifier.size(HisaabSizes.iconButton))
                             }
                         }
-                        if (canDelete) {
+                        if (ui.canDelete) {
                             IconButton(
                                 onClick = onDelete,
                                 modifier = Modifier.size(34.dp),
@@ -1834,75 +1872,64 @@ private fun ExpenseRowCard(
             }
         }
 
-        // 2. Highlighted PAID BY Section (flat lightweight container — zero nested Surface)
-        Column(
+        // 2. Highlighted PAID BY bar (single-pass Row, 1 avatar, zero FlowRow)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(11.dp))
                 .background(hk.settledSoft)
-                .border(1.dp, hk.settled.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .border(1.dp, hk.settled.copy(alpha = 0.35f), RoundedCornerShape(11.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = "PAID BY",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.8.sp,
-                color = hk.settledText,
+            MemberAvatar(
+                name = ui.primaryPayerName,
+                avatarUrl = ui.primaryPayerAvatarUrl,
+                size = 24.dp,
+                ringColor = hk.settled,
             )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                exp.payers.forEach { p ->
-                    val payerMember = memberMap[p.memberId]
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(hk.card)
-                            .border(1.dp, hk.settled.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
-                            .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-                    ) {
-                        MemberAvatar(
-                            name = payerMember?.displayName ?: "?",
-                            avatarUrl = payerMember?.avatarUrl,
-                            size = 22.dp,
-                            ringColor = hk.settled,
-                        )
-                        Text(
-                            text = buildString {
-                                append(payerMember?.displayName ?: "?")
-                                if (p.memberId == myMemberId) append(" (You)")
-                            },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = hk.inkPrimary,
-                        )
-                        Text(
-                            text = CurrencyFormatter.format(p.amountPaid, currency),
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = hk.settledText,
-                        )
-                    }
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "PAID BY",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.7.sp,
+                    color = hk.settledText,
+                )
+                Text(
+                    text = if (ui.extraPayersCount > 0) {
+                        "${ui.primaryPayerName} +${ui.extraPayersCount} more"
+                    } else {
+                        ui.primaryPayerName
+                    },
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = hk.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (ui.primaryPayerAmount.isNotEmpty()) {
+                Text(
+                    text = ui.primaryPayerAmount,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = hk.settledText,
+                )
             }
         }
 
-        // 3. Separated SHARED AMONG Section (compact capped pills — tap card for full breakdown)
+        // 3. Clean SHARED AMONG bar (single-pass Column + Text, zero FlowRow, zero extra AsyncImages)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(11.dp))
                 .background(hk.cardAlt)
-                .border(1.dp, hk.border.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+                .border(1.dp, hk.border.copy(alpha = 0.55f), RoundedCornerShape(11.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1910,14 +1937,14 @@ private fun ExpenseRowCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "SHARED AMONG (${exp.splits.size})",
-                    fontSize = 10.sp,
+                    text = "SHARED AMONG (${ui.splitCount})",
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.8.sp,
+                    letterSpacing = 0.7.sp,
                     color = hk.inkMuted,
                 )
                 Text(
-                    text = splitTypeLabel,
+                    text = ui.splitTypeLabel,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     color = hk.brassText,
@@ -1927,83 +1954,14 @@ private fun ExpenseRowCard(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                shownSplits.forEach { s ->
-                    val splitMember = memberMap[s.memberId]
-                    val isPayerAlso = payerIds.contains(s.memberId)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(hk.card)
-                            .border(
-                                1.dp,
-                                if (isPayerAlso) hk.settled.copy(alpha = 0.35f) else hk.border.copy(alpha = 0.65f),
-                                RoundedCornerShape(999.dp),
-                            )
-                            .padding(start = 4.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
-                    ) {
-                        MemberAvatar(
-                            name = splitMember?.displayName ?: "?",
-                            avatarUrl = splitMember?.avatarUrl,
-                            size = 18.dp,
-                            ringColor = if (isPayerAlso) hk.settled else null,
-                        )
-                        Text(
-                            text = buildString {
-                                append(splitMember?.displayName?.substringBefore(" ") ?: "?")
-                                if (s.memberId == myMemberId) append(" (You)")
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = hk.inkPrimary,
-                        )
-                        Text(
-                            text = CurrencyFormatter.format(s.amountOwed, currency),
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = hk.crimsonText,
-                        )
-                    }
-                }
-                if (extraSplitsCount > 0) {
-                    Text(
-                        text = "+$extraSplitsCount more",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = hk.inkSecondary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(hk.card)
-                            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
             Text(
-                text = "Tap for full breakdown",
-                fontSize = 11.sp,
+                text = ui.splitSummary,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = hk.inkMuted,
-            )
-            Icon(
-                Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-                tint = hk.inkMuted,
-                modifier = Modifier.padding(start = 3.dp).size(13.dp),
+                color = hk.inkSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

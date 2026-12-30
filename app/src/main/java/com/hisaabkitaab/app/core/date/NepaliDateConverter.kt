@@ -10,6 +10,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 enum class CalendarSystem {
     AD, BS
@@ -263,48 +264,80 @@ object NepaliDateConverter {
     fun localDateToIsoNoonNpt(date: LocalDate): String =
         date.atTime(12, 0).atOffset(ZoneOffset.ofHoursMinutes(5, 45)).toInstant().toString()
 
-    fun formatDate(iso: String, calendar: CalendarSystem): String {
-        val trimmed = iso.trim()
-        if (dateOnlyRegex.matches(trimmed)) {
-            val localDate = runCatching { LocalDate.parse(trimmed) }.getOrNull() ?: return trimmed
-            if (calendar == CalendarSystem.BS) {
-                val bs = adToBs(localDate)
-                if (bs != null) return "${bs.monthName} ${bs.day}, ${bs.year} BS"
-            }
-            return localDate.format(adDateFmt)
-        }
+    private val dateFormatCache = ConcurrentHashMap<String, String>(256)
+    private val dateTimeFormatCache = ConcurrentHashMap<String, String>(256)
 
-        val instant = parseInstant(trimmed) ?: return trimmed.take(10)
-        if (calendar == CalendarSystem.BS) {
-            val bs = adToBs(instant.atZone(nepalZone).toLocalDate())
-            if (bs != null) return "${bs.monthName} ${bs.day}, ${bs.year} BS"
+    fun formatDate(iso: String, calendar: CalendarSystem): String {
+        val key = "${calendar.ordinal}:$iso"
+        dateFormatCache[key]?.let { return it }
+
+        val trimmed = iso.trim()
+        val result = if (trimmed.length == 10 && trimmed[4] == '-' && trimmed[7] == '-') {
+            val localDate = runCatching { LocalDate.parse(trimmed) }.getOrNull()
+            if (localDate == null) {
+                trimmed
+            } else if (calendar == CalendarSystem.BS) {
+                adToBs(localDate)?.let { "${it.monthName} ${it.day}, ${it.year} BS" }
+                    ?: localDate.format(adDateFmt)
+            } else {
+                localDate.format(adDateFmt)
+            }
+        } else {
+            val instant = parseInstant(trimmed)
+            if (instant == null) {
+                trimmed.take(10)
+            } else if (calendar == CalendarSystem.BS) {
+                adToBs(instant.atZone(nepalZone).toLocalDate())?.let { "${it.monthName} ${it.day}, ${it.year} BS" }
+                    ?: instant.atZone(ZoneId.systemDefault()).format(adDateFmt)
+            } else {
+                instant.atZone(ZoneId.systemDefault()).format(adDateFmt)
+            }
         }
-        return instant.atZone(ZoneId.systemDefault()).format(adDateFmt)
+        if (dateFormatCache.size < 1024) dateFormatCache[key] = result
+        return result
     }
 
     fun formatDateTime(iso: String, calendar: CalendarSystem): String {
+        val key = "${calendar.ordinal}:$iso"
+        dateTimeFormatCache[key]?.let { return it }
+
         val trimmed = iso.trim()
-        if (dateOnlyRegex.matches(trimmed)) {
+        if (trimmed.length == 10 && trimmed[4] == '-' && trimmed[7] == '-') {
             return formatDate(trimmed, calendar)
         }
 
-        val instant = parseInstant(trimmed) ?: return trimmed.replace("T", " ").take(16)
-        val localZoned: ZonedDateTime = instant.atZone(ZoneId.systemDefault())
-        if (calendar == CalendarSystem.BS) {
-            val bs = adToBs(instant.atZone(nepalZone).toLocalDate())
-            if (bs != null) {
-                return "${bs.monthName} ${bs.day}, ${bs.year} BS, ${localZoned.format(timeOnlyFmt)}"
+        val instant = parseInstant(trimmed)
+        val result = if (instant == null) {
+            trimmed.replace("T", " ").take(16)
+        } else {
+            val localZoned: ZonedDateTime = instant.atZone(ZoneId.systemDefault())
+            if (calendar == CalendarSystem.BS) {
+                adToBs(instant.atZone(nepalZone).toLocalDate())?.let {
+                    "${it.monthName} ${it.day}, ${it.year} BS, ${localZoned.format(timeOnlyFmt)}"
+                } ?: localZoned.format(adDateTimeFmt)
+            } else {
+                localZoned.format(adDateTimeFmt)
             }
         }
-        return localZoned.format(adDateTimeFmt)
+        if (dateTimeFormatCache.size < 1024) dateTimeFormatCache[key] = result
+        return result
     }
 
+    /**
+     * Zero-exception fast path for SQLite UTC ("YYYY-MM-DD HH:MM:SS") and ISO-8601 ("...Z") timestamps.
+     * Avoids throwing DateTimeParseException stack traces during fast LazyColumn scrolling.
+     */
     private fun parseInstant(raw: String): Instant? {
-        runCatching { return Instant.parse(raw) }
+        if (raw.length < 16) return null
+        if (raw.length >= 19 && raw[10] == ' ') {
+            val normalized = raw.substring(0, 10) + "T" + raw.substring(11)
+            runCatching { return LocalDateTime.parse(normalized).toInstant(ZoneOffset.UTC) }
+        }
+        if (raw.endsWith("Z")) {
+            runCatching { return Instant.parse(raw) }
+        }
         runCatching { return OffsetDateTime.parse(raw).toInstant() }
-        // Handle SQLite UTC format "YYYY-MM-DD HH:MM:SS"
-        val normalized = if (raw.length >= 19 && raw[10] == ' ') raw.replace(' ', 'T') else raw
-        runCatching { return LocalDateTime.parse(normalized).toInstant(ZoneOffset.UTC) }
+        runCatching { return LocalDateTime.parse(raw).toInstant(ZoneOffset.UTC) }
         return null
     }
 }
