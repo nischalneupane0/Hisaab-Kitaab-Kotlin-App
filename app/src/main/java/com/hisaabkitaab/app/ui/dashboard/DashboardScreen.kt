@@ -1,5 +1,6 @@
 package com.hisaabkitaab.app.ui.dashboard
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -20,8 +21,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -48,10 +51,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.hisaabkitaab.app.BuildConfig
 import com.hisaabkitaab.app.R
 import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.CurrencyFormatter
+import com.hisaabkitaab.app.core.update.AppUpdateChecker
+import com.hisaabkitaab.app.core.update.AppUpdateInfo
+import com.hisaabkitaab.app.core.update.UpdateCheckResult
 import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.model.GroupSummaryDto
 import com.hisaabkitaab.app.data.model.NotificationDto
@@ -124,6 +131,78 @@ fun DashboardScreen(
     var createDialogOpen by remember { mutableStateOf(false) }
     var notifSheetOpen by remember { mutableStateOf(false) }
     var signOutConfirmOpen by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var updateDialogInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var didAutoCheckUpdate by remember { mutableStateOf(false) }
+
+    fun openExternalUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            toast.show("Unable to open link", "Please visit GitHub Releases in your browser.", ToastKind.ERROR)
+        }
+    }
+
+    fun triggerUpdateCheck() {
+        if (!isOnline) {
+            toast.show(
+                title = "No internet connection",
+                body = "Connect to the internet to check for updates.",
+                kind = ToastKind.ERROR,
+            )
+            return
+        }
+        if (checkingUpdate) return
+        checkingUpdate = true
+        scope.launch {
+            try {
+                when (val res = AppUpdateChecker.checkForUpdates(api.httpClient)) {
+                    is UpdateCheckResult.Success -> {
+                        val info = res.info
+                        if (info.isUpdateAvailable) {
+                            availableUpdate = info
+                            drawerState.close()
+                            updateDialogInfo = info
+                        } else {
+                            availableUpdate = null
+                            toast.show(
+                                title = "You're up to date",
+                                body = "Hisaab Kitaab v${info.currentVersion} is the latest version.",
+                                kind = ToastKind.SUCCESS,
+                            )
+                        }
+                    }
+                    is UpdateCheckResult.Error -> {
+                        toast.show(
+                            title = if (res.isOffline) "No internet connection" else "Update check failed",
+                            body = res.message,
+                            kind = ToastKind.ERROR,
+                        )
+                    }
+                }
+            } finally {
+                checkingUpdate = false
+            }
+        }
+    }
+
+    // Quietly check GitHub Releases once per session when online so a "New" badge appears if an update is out
+    LaunchedEffect(isOnline) {
+        if (isOnline && !didAutoCheckUpdate) {
+            didAutoCheckUpdate = true
+            delay(1500L)
+            val res = AppUpdateChecker.checkForUpdates(api.httpClient)
+            if (res is UpdateCheckResult.Success && res.info.isUpdateAvailable) {
+                availableUpdate = res.info
+            }
+        }
+    }
 
     fun loadGroups(isPullRefresh: Boolean = false) {
         if (!isOnline) {
@@ -328,7 +407,7 @@ fun DashboardScreen(
                     }
                 }
 
-                // Bottom Sign Out Section
+                // Bottom Actions Section (Check for Updates above the divider line, Sign Out below)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -336,6 +415,68 @@ fun DashboardScreen(
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    NavigationDrawerItem(
+                        icon = {
+                            if (checkingUpdate) {
+                                CircularProgressIndicator(
+                                    color = hk.settledText,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(HisaabSizes.iconNav),
+                                )
+                            }
+                        },
+                        label = {
+                            Column {
+                                Text(
+                                    text = if (checkingUpdate) "Checking for Updates..." else "Check for Updates",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = if (availableUpdate != null) {
+                                        "v${availableUpdate!!.latestVersion} available"
+                                    } else {
+                                        "Current v${BuildConfig.VERSION_NAME}"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (availableUpdate != null) hk.settledText else hk.inkMuted,
+                                )
+                            }
+                        },
+                        badge = {
+                            if (availableUpdate != null) {
+                                Surface(
+                                    color = hk.settledSoft,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.border(
+                                        1.dp,
+                                        hk.settled.copy(alpha = 0.5f),
+                                        RoundedCornerShape(999.dp),
+                                    ),
+                                ) {
+                                    Text(
+                                        text = "New",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = hk.settledText,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        },
+                        selected = false,
+                        onClick = { triggerUpdateCheck() },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedIconColor = if (availableUpdate != null) hk.settledText else hk.inkSecondary,
+                            unselectedTextColor = hk.inkPrimary,
+                        ),
+                    )
                     HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
                     NavigationDrawerItem(
                         icon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
@@ -900,6 +1041,146 @@ fun DashboardScreen(
                 }
             }
         }
+    }
+
+    updateDialogInfo?.let { info ->
+        val sizeText = remember(info.apkSizeBytes) { AppUpdateChecker.formatSizeMb(info.apkSizeBytes) }
+        val cleanNotes = remember(info.releaseNotes) {
+            info.releaseNotes
+                .lineSequence()
+                .map { it.trim().removePrefix("### ").removePrefix("## ").removePrefix("# ") }
+                .filter { it.isNotBlank() && !it.startsWith("**SHA-256", ignoreCase = true) }
+                .joinToString("\n")
+                .ifBlank { "Bug fixes, smoother UI transitions, and performance improvements." }
+        }
+        AlertDialog(
+            onDismissRequest = { updateDialogInfo = null },
+            containerColor = hk.card,
+            icon = {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(hk.settledSoft),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = hk.settledText,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = "Update Available",
+                    fontWeight = FontWeight.ExtraBold,
+                    color = hk.inkPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            color = hk.settledSoft,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.border(
+                                1.dp,
+                                hk.settled.copy(alpha = 0.5f),
+                                RoundedCornerShape(999.dp),
+                            ),
+                        ) {
+                            Text(
+                                text = "v${info.currentVersion} → v${info.latestVersion}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = hk.settledText,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        if (sizeText != null) {
+                            Surface(
+                                color = hk.cardAlt,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.border(1.dp, hk.border, RoundedCornerShape(999.dp)),
+                            ) {
+                                Text(
+                                    text = sizeText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = hk.inkSecondary,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "What's new",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = hk.inkPrimary,
+                    )
+                    Surface(
+                        color = hk.cardAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 190.dp)
+                            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
+                    ) {
+                        Text(
+                            text = cleanNotes,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            color = hk.inkSecondary,
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        updateDialogInfo = null
+                        openExternalUrl(info.apkDownloadUrl ?: info.releasePageUrl)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = hk.settled,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Download APK", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(
+                        onClick = {
+                            updateDialogInfo = null
+                            openExternalUrl(info.releasePageUrl)
+                        },
+                    ) {
+                        Text("GitHub", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = { updateDialogInfo = null }) {
+                        Text("Later", color = hk.inkMuted)
+                    }
+                }
+            },
+        )
     }
 
     if (signOutConfirmOpen) {

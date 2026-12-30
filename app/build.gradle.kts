@@ -22,8 +22,8 @@ android {
         applicationId = "com.hisaabkitaab.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -50,6 +50,11 @@ android {
             "String",
             "GOOGLE_WEB_CLIENT_ID",
             "\"754127858977-71j0bljk6hadcuktkr64hgbq3qjt7sh9.apps.googleusercontent.com\""
+        )
+        buildConfigField(
+            "String",
+            "GITHUB_REPO",
+            "\"nischalneupane0/Hisaab-Kitaab-Kotlin-App\""
         )
     }
 
