@@ -5,10 +5,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +38,7 @@ import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.model.GroupDetailResponse
 import com.hisaabkitaab.app.data.model.SettlementDto
 import com.hisaabkitaab.app.data.remote.ApiClient
+import com.hisaabkitaab.app.ui.components.AutoConfirmSwitch
 import com.hisaabkitaab.app.ui.components.CoverCropDialog
 import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.OfflineModeBanner
@@ -159,6 +156,16 @@ fun GroupSettingsScreen(
                 detail = detail?.let { current ->
                     current.copy(group = current.group.copy(coverUrl = res.coverUrl))
                 }
+                cacheStore.getGroupBundle(groupId)?.let { bundle ->
+                    cacheStore.saveGroupBundle(groupId, bundle.copy(
+                        detail = bundle.detail.copy(group = bundle.detail.group.copy(coverUrl = res.coverUrl)),
+                    ))
+                }
+                cacheStore.getGroups()?.let { groups ->
+                    cacheStore.saveGroups(groups.map { item ->
+                        if (item.id == groupId) item.copy(coverUrl = res.coverUrl) else item
+                    })
+                }
                 toast.show("Cover photo updated!", "Everyone in the group can now see it.", ToastKind.SUCCESS)
                 refreshGroup()
             } catch (e: Exception) {
@@ -270,35 +277,6 @@ fun GroupSettingsScreen(
                             }
                         }
 
-                        AnimatedVisibility(
-                            visible = hasUnsavedChanges || saving,
-                            enter = fadeIn() + scaleIn(initialScale = 0.92f),
-                            exit = fadeOut() + scaleOut(targetScale = 0.92f),
-                        ) {
-                            Button(
-                                enabled = !busy && editName.isNotBlank(),
-                                onClick = { saveChanges() },
-                                shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = hk.crimson,
-                                    contentColor = Color.White,
-                                ),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .padding(end = 6.dp)
-                                    .height(36.dp),
-                            ) {
-                                if (saving) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                } else {
-                                    Text("Save", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
                     }
                 }
                 HorizontalDivider(color = hk.border.copy(alpha = 0.5f))
@@ -682,16 +660,10 @@ fun GroupSettingsScreen(
                                         color = hk.inkSecondary,
                                     )
                                 }
-                                Switch(
+                                AutoConfirmSwitch(
                                     checked = editAuto,
                                     onCheckedChange = { editAuto = it },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = hk.settled,
-                                        uncheckedThumbColor = hk.inkMuted,
-                                        uncheckedTrackColor = hk.cardAlt,
-                                        uncheckedBorderColor = hk.border,
-                                    ),
+                                    enabled = !busy,
                                 )
                             }
 

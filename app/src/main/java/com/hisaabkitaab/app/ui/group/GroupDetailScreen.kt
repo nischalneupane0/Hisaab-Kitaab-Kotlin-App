@@ -181,6 +181,8 @@ fun GroupDetailScreen(
     var expenseToDelete by remember { mutableStateOf<ExpenseDto?>(null) }
     var deletingExpense by remember(groupId) { mutableStateOf(false) }
     var showBalance by remember(groupId) { mutableStateOf(false) }
+    var settlementToDispute by remember(groupId) { mutableStateOf<SettlementDto?>(null) }
+    var disputingSettlement by remember(groupId) { mutableStateOf(false) }
     var refreshVersion by remember(groupId) { mutableLongStateOf(0L) }
     var inviteDialogOpen by remember { mutableStateOf(false) }
     var receiptSettlement by remember { mutableStateOf<SettlementDto?>(null) }
@@ -188,6 +190,7 @@ fun GroupDetailScreen(
     var initialReceiptHandled by remember(groupId, initialReceiptId, focusNonce) { mutableStateOf(false) }
     var initialExpenseHandled by remember(groupId, initialExpenseId, focusNonce) { mutableStateOf(false) }
     var initialScrollHandled by remember(groupId, initialTab, focusNonce) { mutableStateOf(false) }
+    var notificationDataLoaded by remember(groupId, focusNonce) { mutableStateOf(false) }
 
     var settleDialogState by remember {
         mutableStateOf<Triple<String?, String?, Long?>?>(null)
@@ -226,6 +229,7 @@ fun GroupDetailScreen(
                     detail = newDetail
                     expenses = newExpenses
                     settlements = newSettlements
+                    notificationDataLoaded = true
                     receiptSettlement = receiptSettlement?.let { receipt ->
                         newSettlements.firstOrNull { it.id == receipt.id && it.status == "CONFIRMED" }
                     }
@@ -269,11 +273,9 @@ fun GroupDetailScreen(
 
     // Pick up corrections made while the socket was suspended or the group was in the background.
     DisposableEffect(lifecycleOwner, groupId, isOnline) {
-        var paused = false
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) paused = true
-            if (event == Lifecycle.Event.ON_RESUME && paused) {
-                paused = false
+            if (event == Lifecycle.Event.ON_RESUME) {
+                cacheStore.getGroupBundle(groupId)?.let { detail = it.detail }
                 scheduleDebouncedRefresh()
             }
         }
@@ -382,14 +384,14 @@ fun GroupDetailScreen(
                             Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back to Groups",
                             tint = hk.inkPrimary,
-                            modifier = Modifier.size(HisaabSizes.iconButton),
+                            modifier = Modifier.size(HisaabSizes.iconNav),
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             "Groups",
                             color = hk.inkPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
                         )
                     }
 
@@ -508,8 +510,9 @@ fun GroupDetailScreen(
         val pendingSettlements = remember(settlements) {
             settlements.filter { it.status == "PENDING" }
         }
-        val pendingForMe = remember(pendingSettlements, myMemberId) {
+        val pendingForMe = remember(pendingSettlements, myMemberId, initialReceiptId) {
             pendingSettlements.filter { it.toMemberId == myMemberId }
+                .sortedBy { if (it.id == initialReceiptId) 0 else 1 }
         }
         val myPendingOutgoingTotal = remember(pendingSettlements, myMemberId) {
             pendingSettlements.filter { it.fromMemberId == myMemberId }.sumOf { it.amount }
@@ -712,20 +715,24 @@ fun GroupDetailScreen(
         }
 
         // Smoothly scroll directly to the targeted section when opened from a push/in-app notification
-        LaunchedEffect(detail != null, initialTab, focusNonce, pendingForMe.isNotEmpty(), displayedTransfers.size) {
+        LaunchedEffect(detail != null, initialTab, focusNonce, pendingForMe.isNotEmpty(), displayedTransfers.size, notificationDataLoaded, isOnline) {
             if (detail != null && !initialScrollHandled && !initialTab.isNullOrBlank()) {
-                initialScrollHandled = true
+                // Cached payments may predate the notification. Wait for the current list before
+                // choosing the confirmation section or the already-handled fallback.
+                if (initialTab == "pending" && isOnline && !notificationDataLoaded) return@LaunchedEffect
                 delay(180L)
                 val planIndex = if (pendingForMe.isNotEmpty()) 2 else 1
                 val tabsIndex = planIndex + 1 + displayedTransfers.size
                 val targetIndex = when (initialTab.lowercase()) {
+                    "pending" -> if (pendingForMe.isNotEmpty()) 1 else tabsIndex
                     "plan" -> planIndex
                     "expenses", "members", "settlements", "activity" -> tabsIndex
                     else -> 0
                 }
                 if (targetIndex > 0) {
-                    runCatching { listState.animateScrollToItem(targetIndex) }
+                    listState.scrollToItem(targetIndex)
                 }
+                initialScrollHandled = true
             }
         }
         LazyColumn(
@@ -751,6 +758,9 @@ fun GroupDetailScreen(
                                     .crossfade(false)
                                     .build()
                             }
+                            var coverReady by remember(coverUrl) { mutableStateOf(false) }
+                            var coverFailed by remember(coverUrl) { mutableStateOf(false) }
+                            Box(contentAlignment = Alignment.Center) {
                             AsyncImage(
                                 model = coverReq,
                                 contentDescription = "${group.name} cover",
@@ -759,7 +769,14 @@ fun GroupDetailScreen(
                                     .fillMaxWidth()
                                     .aspectRatio(CoverImageCompressor.COVER_ASPECT_RATIO)
                                     .background(hk.cardAlt),
+                                onSuccess = { coverReady = true },
+                                onError = { coverFailed = true },
                             )
+                            if (!coverReady && !coverFailed) {
+                                CircularProgressIndicator(Modifier.size(30.dp), color = hk.settledText, strokeWidth = 3.dp)
+                            }
+                            if (coverFailed) Text("Couldn’t load cover photo", color = hk.inkSecondary)
+                            }
                         } else {
                             Box(
                                 modifier = Modifier
@@ -1729,6 +1746,9 @@ fun GroupDetailScreen(
                                 currency = currency,
                                 calendarSystem = calendarSystem,
                                 onOpenReceipt = { receiptSettlement = s },
+                                onDispute = if (s.status != "DISPUTED" &&
+                                    (s.fromMemberId == myMemberId || s.toMemberId == myMemberId || myRole == "ADMIN")
+                                ) { { settlementToDispute = s } } else null,
                                 onViewProof = api.resolveAssetUrl(s.proofUrl)?.let {
                                     { viewingProofId = s.id }
                                 },
@@ -1927,6 +1947,60 @@ fun GroupDetailScreen(
         }
 
         val receipt = receiptSettlement
+        settlementToDispute?.let { payment ->
+            AlertDialog(
+                onDismissRequest = { if (!disputingSettlement) settlementToDispute = null },
+                containerColor = hk.card,
+                title = { Text("Report a dispute?", color = hk.inkPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "Dispute this payment of ${CurrencyFormatter.format(payment.amount, currency)}? " +
+                            "If confirmed, its effect on the balance will be reversed and the amount will be owed again. " +
+                            "The other member will be notified. No money is moved.",
+                        color = hk.inkSecondary,
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !disputingSettlement,
+                        colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                        onClick = {
+                            if (!requireOnline("dispute a settlement") || disputingSettlement) return@Button
+                            disputingSettlement = true
+                            scope.launch {
+                                try {
+                                    api.disputeSettlement(groupId, payment.id)
+                                    settlements = settlements.map {
+                                        if (it.id == payment.id) it.copy(status = "DISPUTED") else it
+                                    }
+                                    receiptSettlement = null
+                                    cacheStore.invalidateGroupBundle(groupId)
+                                    settlementToDispute = null
+                                    onRefreshNotifications()
+                                    loadAll()
+                                    showMessage("Payment disputed", "Balances are updating and the other member will be notified.", ToastKind.INFO)
+                                } catch (e: Exception) {
+                                    showMessage("Could not dispute", e.message ?: "Please try again.", ToastKind.ERROR)
+                                } finally {
+                                    disputingSettlement = false
+                                }
+                            }
+                        },
+                    ) {
+                        if (disputingSettlement) {
+                            CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(if (disputingSettlement) "Reporting…" else "Report dispute")
+                    }
+                },
+                dismissButton = {
+                    TextButton(enabled = !disputingSettlement, onClick = { settlementToDispute = null }) {
+                        Text("Cancel", color = hk.inkSecondary)
+                    }
+                },
+            )
+        }
         if (receipt != null) {
             PaymentReceiptDialog(
                 api = api,
@@ -2383,6 +2457,7 @@ private fun SettlementParty(
     member: GroupMemberDto?,
     nameColor: Color,
     ringColor: Color,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     val hk = LocalHisaabColors.current
     val name = member?.displayName?.takeIf { it.isNotBlank() } ?: "Former member"
@@ -2395,6 +2470,7 @@ private fun SettlementParty(
         Text(label, color = hk.inkMuted, fontSize = 12.sp, modifier = Modifier.widthIn(min = 34.dp))
         Text(name, color = nameColor, fontSize = 14.sp, lineHeight = 19.sp,
             fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        trailingContent?.invoke()
     }
 }
 
@@ -2407,6 +2483,7 @@ private fun SettlementRowCard(
     calendarSystem: CalendarSystem,
     onOpenReceipt: () -> Unit,
     onViewProof: (() -> Unit)? = null,
+    onDispute: (() -> Unit)? = null,
 ) {
     val hk = LocalHisaabColors.current
     val settledTime = remember(settlement.createdAt, calendarSystem) {
@@ -2460,7 +2537,24 @@ private fun SettlementRowCard(
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettlementParty("From", fromMember, hk.inkPrimary, hk.brass)
-            SettlementParty("To", toMember, hk.settledText, hk.settled)
+            SettlementParty("To", toMember, hk.settledText, hk.settled) {
+                if (onDispute != null) {
+                    OutlinedButton(
+                        onClick = onDispute,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, hk.crimsonText.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = hk.crimsonSoft,
+                            contentColor = hk.crimsonText,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Rounded.Flag, null, modifier = Modifier.size(HisaabSizes.iconInline))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Dispute", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
         }
         HorizontalDivider(color = hk.border.copy(alpha = .55f))
         Row(

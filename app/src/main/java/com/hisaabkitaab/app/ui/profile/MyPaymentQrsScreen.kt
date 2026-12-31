@@ -471,25 +471,28 @@ fun MyPaymentQrsScreen(
                                                 confirmRemoveSpec = spec
                                             }
                                         },
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, hk.crimson.copy(alpha = 0.45f)),
+                                        modifier = Modifier.size(48.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, hk.crimsonText.copy(alpha = 0.4f)),
                                         colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = hk.crimsonSoft.copy(alpha = 0.6f),
+                                            containerColor = hk.crimsonSoft,
                                             contentColor = hk.crimsonText,
+                                            disabledContainerColor = hk.cardAlt,
+                                            disabledContentColor = hk.inkMuted,
                                         ),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                                        contentPadding = PaddingValues(0.dp),
                                     ) {
                                         if (isRemovingThis) {
                                             CircularProgressIndicator(
                                                 color = hk.crimsonText,
                                                 strokeWidth = 2.dp,
-                                                modifier = Modifier.size(15.dp),
+                                                modifier = Modifier.size(20.dp),
                                             )
                                         } else {
                                             Icon(
                                                 Icons.Rounded.DeleteOutline,
                                                 contentDescription = "Remove ${spec.label} QR",
-                                                modifier = Modifier.size(16.dp),
+                                                modifier = Modifier.size(22.dp),
                                             )
                                         }
                                     }

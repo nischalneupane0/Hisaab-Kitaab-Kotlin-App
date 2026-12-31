@@ -39,6 +39,7 @@ fun JoinGroupScreen(
     isSignedIn: Boolean,
     onBack: () -> Unit,
     onNeedSignIn: () -> Unit,
+    onOpenGroup: (groupId: String) -> Unit,
     onJoined: (groupId: String) -> Unit,
 ) {
     val hk = LocalHisaabColors.current
@@ -78,8 +79,11 @@ fun JoinGroupScreen(
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
     ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(HisaabSizes.touchTarget)) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = hk.inkPrimary, modifier = Modifier.size(HisaabSizes.iconNav))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack, modifier = Modifier.size(HisaabSizes.touchTarget)) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = hk.inkPrimary, modifier = Modifier.size(HisaabSizes.iconNav))
+            }
+            Text("Join Group", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = hk.inkPrimary)
         }
 
         Spacer(Modifier.height(12.dp))
@@ -124,12 +128,40 @@ fun JoinGroupScreen(
             ) {
                 Column {
                     if (!cover.isNullOrBlank()) {
-                        AsyncImage(
-                            model = cover,
-                            contentDescription = "${inv.groupName} cover",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().height(140.dp),
-                        )
+                        key(cover) {
+                            var attempt by remember { mutableIntStateOf(0) }
+                            key(attempt) {
+                                var ready by remember { mutableStateOf(false) }
+                                var failed by remember { mutableStateOf(false) }
+                                Box(
+                                    Modifier.fillMaxWidth().height(140.dp).background(hk.cardAlt),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AsyncImage(
+                                        model = cover,
+                                        contentDescription = "${inv.groupName} cover",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                        onSuccess = { ready = true },
+                                        onError = { failed = true },
+                                    )
+                                    if (failed) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("Couldn’t load cover photo", color = hk.inkSecondary, fontSize = 13.sp)
+                                            TextButton(onClick = { attempt++ }) {
+                                                Text("Retry", color = hk.settledText, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    } else if (!ready) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(30.dp),
+                                            strokeWidth = 3.dp,
+                                            color = hk.settledText,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         Box(
                             modifier = Modifier
@@ -202,7 +234,7 @@ fun JoinGroupScreen(
                                 }
                             }
                             Button(
-                                onClick = { onJoined(inv.groupId) },
+                                onClick = { onOpenGroup(inv.groupId) },
                                 colors = ButtonDefaults.buttonColors(containerColor = hk.settled, contentColor = Color.White),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth().height(50.dp),

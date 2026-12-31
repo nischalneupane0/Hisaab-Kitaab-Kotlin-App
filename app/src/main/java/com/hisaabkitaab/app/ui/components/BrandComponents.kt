@@ -40,6 +40,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
@@ -719,6 +722,145 @@ fun AnimatedCalendarSwitch(
         ) {
             Text(
                 text = if (previewBs) "BS" else "AD",
+                fontSize = 10.sp,
+                lineHeight = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
+            )
+        }
+    }
+}
+
+@Composable
+fun AutoConfirmSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val hk = LocalHisaabColors.current
+    val isOn = checked
+    val thumbAnim = remember { Animatable(if (checked) 1f else 0f) }
+    val trackWidth = 72.dp
+    val trackHeight = 34.dp
+    val thumbSize = 26.dp
+    val travelDp = trackWidth - thumbSize - 8.dp
+    val travelPx = with(LocalDensity.current) { travelDp.toPx() }
+
+    val currentChecked by rememberUpdatedState(isOn)
+    val currentOnSelect by rememberUpdatedState(onCheckedChange)
+    val scope = rememberCoroutineScope()
+    var isDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isOn, isDragging) {
+        if (!isDragging) {
+            val target = if (isOn) 1f else 0f
+            if (abs(target - thumbAnim.value) > 0.02f) {
+                thumbAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = 340f,
+                    ),
+                )
+            } else {
+                thumbAnim.snapTo(target)
+            }
+        }
+    }
+
+    val fraction = thumbAnim.value.coerceIn(0f, 1f)
+    val thumbOffset = 4.dp + travelDp * fraction
+
+    val trackColor = lerp(hk.crimsonSoft, hk.settledSoft, fraction)
+    val borderColor = lerp(hk.crimson.copy(alpha = 0.55f), hk.settled.copy(alpha = 0.55f), fraction)
+    val thumbBg = lerp(hk.crimson, hk.settled, fraction)
+    val previewOn = fraction >= 0.5f
+
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .size(width = trackWidth, height = trackHeight)
+            .clip(RoundedCornerShape(999.dp))
+            .background(trackColor)
+            .border(1.2.dp, borderColor, RoundedCornerShape(999.dp))
+            .semantics {
+                contentDescription = "Auto-confirm settlements"
+                stateDescription = if (checked) "On" else "Off"
+                toggleableState = androidx.compose.ui.state.ToggleableState(checked)
+                if (!enabled) disabled()
+            }
+            .pointerInput(travelPx, enabled) {
+                if (!enabled) return@pointerInput
+                var runningFraction = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        runningFraction = thumbAnim.value.coerceIn(0f, 1f)
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                    },
+                    onDragEnd = {
+                        val targetChecked = runningFraction >= 0.5f
+                        if (targetChecked != currentChecked) {
+                            currentOnSelect(targetChecked)
+                        }
+                        isDragging = false
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        if (travelPx > 0f) {
+                            runningFraction = (runningFraction + dragAmount / travelPx).coerceIn(0f, 1f)
+                            scope.launch { thumbAnim.snapTo(runningFraction) }
+                        }
+                    },
+                )
+            }
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Switch,
+                onClick = {
+                    onCheckedChange(!checked)
+                },
+            ),
+    ) {
+        // Inactive side label fades smoothly as the thumb glides across
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "OFF",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = hk.settledText.copy(alpha = (fraction * 0.7f).coerceIn(0f, 0.7f)),
+            )
+            Text(
+                text = "ON",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = hk.crimsonText.copy(alpha = ((1f - fraction) * 0.7f).coerceIn(0f, 0.7f)),
+            )
+        }
+
+        // Sliding circular thumb displaying active OFF or ON label
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = thumbOffset)
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(thumbBg),
+        ) {
+            Text(
+                text = if (previewOn) "ON" else "OFF",
                 fontSize = 10.sp,
                 lineHeight = 10.sp,
                 fontWeight = FontWeight.ExtraBold,

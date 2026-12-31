@@ -9,7 +9,7 @@ import java.net.URI
 object SecurityValidators {
     private val SAFE_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
     private val SAFE_INVITE_CODE_REGEX = Regex("^[A-Za-z0-9_-]{4,32}$")
-    private val ALLOWED_GROUP_TABS = setOf("expenses", "settlements", "plan", "members", "activity")
+    private val ALLOWED_GROUP_TABS = setOf("expenses", "settlements", "pending", "plan", "members", "activity")
 
     private val TRUSTED_UPDATE_HOSTS = setOf(
         "hisaab-kitaab-api.hisaab-kitaab-nischal.workers.dev",

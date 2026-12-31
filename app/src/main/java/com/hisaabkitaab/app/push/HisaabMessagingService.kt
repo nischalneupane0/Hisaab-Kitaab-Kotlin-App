@@ -69,10 +69,11 @@ class HisaabMessagingService : FirebaseMessagingService() {
             ?: "New activity in your group"
         val actorName = data["actorName"]?.takeIf { it.isNotBlank() }
         val actorAvatarUrl = data["actorAvatarUrl"]?.takeIf { it.isNotBlank() }
-        val targetTab = data["targetTab"]?.takeIf { it.isNotBlank() }
+        val targetTab = if (type == "SETTLEMENT_PENDING") "pending" else data["targetTab"]?.takeIf { it.isNotBlank() }
             ?: HisaabPushManager.targetTabForType(type)
         val expenseId = data["expenseId"]?.takeIf { it.isNotBlank() }
         val receiptId = data["receiptId"]?.takeIf { it.isNotBlank() }
+            ?: data["settlementId"]?.takeIf { type == "SETTLEMENT_PENDING" && it.isNotBlank() }
         val notificationIdKey = data["notificationId"]?.takeIf { it.isNotBlank() }
             ?: "${groupId}_${System.currentTimeMillis()}"
 

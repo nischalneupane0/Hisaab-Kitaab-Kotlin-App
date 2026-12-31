@@ -43,6 +43,7 @@ import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiException
 import com.hisaabkitaab.app.push.HisaabPushManager
 import com.hisaabkitaab.app.ui.auth.AuthScreen
+import com.hisaabkitaab.app.ui.dashboard.CreateGroupScreen
 import com.hisaabkitaab.app.ui.auth.SignInMotion
 import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.ToastKind
@@ -385,6 +386,7 @@ class MainActivity : ComponentActivity() {
                                     val suffix = if (params.isNotEmpty()) "?${params.joinToString("&")}" else ""
                                     navController.navigate("group/$groupId$suffix")
                                 },
+                                onCreateGroup = { navController.navigate("create-group") },
                                 onOpenQrScanner = { navController.navigate("qr") },
                                 onOpenMyPaymentQrs = { navController.navigate("profile/payment-qrs") },
                                 onJoinCode = { code -> navController.navigate("join/$code") },
@@ -454,6 +456,19 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    composable("create-group") {
+                        CreateGroupScreen(
+                            api = api,
+                            onDismiss = { navController.popBackStack() },
+                            onCreated = { groupId ->
+                                navController.navigate("group/$groupId") {
+                                    popUpTo("create-group") { inclusive = true }
+                                }
+                                toastController.show("Group created!", "Invite friends or add your first expense.", ToastKind.SUCCESS)
+                            },
+                        )
+                    }
+
                     composable(
                         route = "group/{groupId}/settings",
                         arguments = listOf(navArgument("groupId") { type = NavType.StringType }),
@@ -483,6 +498,11 @@ class MainActivity : ComponentActivity() {
                             isSignedIn = currentUser != null,
                             onBack = { navController.popBackStack() },
                             onNeedSignIn = { navController.navigate("auth") },
+                            onOpenGroup = { groupId ->
+                                navController.navigate("group/$groupId") {
+                                    popUpTo("dashboard")
+                                }
+                            },
                             onJoined = { groupId ->
                                 toastController.show("Joined group!", "You're now part of the circle.", ToastKind.SUCCESS)
                                 navController.navigate("group/$groupId") {

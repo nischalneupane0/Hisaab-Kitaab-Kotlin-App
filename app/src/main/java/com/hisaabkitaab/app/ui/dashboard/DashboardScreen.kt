@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -70,6 +71,7 @@ import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.push.HisaabPushManager
 import com.hisaabkitaab.app.ui.auth.SignInMotion
+import com.hisaabkitaab.app.ui.components.AutoConfirmSwitch
 import com.hisaabkitaab.app.ui.components.AnimatedCalendarSwitch
 import com.hisaabkitaab.app.ui.components.AnimatedThemeIcon
 import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
@@ -112,6 +114,7 @@ fun DashboardScreen(
     onMarkNotificationRead: (String) -> Unit,
     onMarkAllNotificationsRead: () -> Unit,
     onOpenGroup: (groupId: String, receiptId: String?, tab: String?, expenseId: String?) -> Unit,
+    onCreateGroup: () -> Unit,
     onOpenQrScanner: () -> Unit,
     onOpenMyPaymentQrs: () -> Unit,
     onJoinCode: (String) -> Unit,
@@ -140,7 +143,6 @@ fun DashboardScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var joinCodeInput by remember { mutableStateOf("") }
 
-    var createDialogOpen by remember { mutableStateOf(false) }
     var notifSheetOpen by remember { mutableStateOf(false) }
     var signOutConfirmOpen by remember { mutableStateOf(false) }
 
@@ -700,7 +702,7 @@ fun DashboardScreen(
             ExtendedFloatingActionButton(
                 onClick = {
                     if (requireOnline("create a new group")) {
-                        createDialogOpen = true
+                        onCreateGroup()
                     }
                 },
                 containerColor = if (isOnline) hk.crimson else hk.inkMuted,
@@ -1054,7 +1056,7 @@ fun DashboardScreen(
                             Button(
                                 onClick = {
                                     if (requireOnline("create a new group")) {
-                                        createDialogOpen = true
+                                        onCreateGroup()
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
@@ -1077,19 +1079,6 @@ fun DashboardScreen(
         }
         }
     }
-    }
-
-    if (createDialogOpen) {
-        CreateGroupDialog(
-            api = api,
-            onDismiss = { createDialogOpen = false },
-            onCreated = { groupId ->
-                createDialogOpen = false
-                toast.show("Group created!", "Invite friends or add your first expense.", ToastKind.SUCCESS)
-                loadGroups()
-                onOpenGroup(groupId, null, null, null)
-            },
-        )
     }
 
     if (notifSheetOpen) {
@@ -1174,7 +1163,7 @@ fun DashboardScreen(
                                         notifSheetOpen = false
                                         val gId = n.groupId
                                         if (!gId.isNullOrBlank()) {
-                                            val receiptId = if (n.type == "SETTLEMENT_CONFIRMED") {
+                                            val receiptId = if (n.type == "SETTLEMENT_CONFIRMED" || n.type == "SETTLEMENT_PENDING") {
                                                 n.payload["settlementId"]?.toString()?.trim('"')
                                             } else null
                                             val expenseId = if (n.type == "EXPENSE_ADDED" || n.type == "EXPENSE_UPDATED") {
@@ -1908,7 +1897,7 @@ private fun GroupCard(
 }
 
 @Composable
-private fun CreateGroupDialog(
+fun CreateGroupScreen(
     api: ApiClient,
     onDismiss: () -> Unit,
     onCreated: (String) -> Unit,
@@ -1931,11 +1920,27 @@ private fun CreateGroupDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) pendingCropUri = uri }
 
-    AlertDialog(
-        onDismissRequest = { if (!submitting) onDismiss() },
-        containerColor = hk.card,
-        title = { Text("Create a Friend Group", fontWeight = FontWeight.Bold, color = hk.inkPrimary) },
-        text = {
+    androidx.activity.compose.BackHandler(enabled = submitting) {}
+    Scaffold(
+        containerColor = hk.canvas,
+        modifier = Modifier.imePadding(),
+        topBar = {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(enabled = !submitting, onClick = onDismiss, modifier = Modifier.size(HisaabSizes.touchTarget)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = hk.inkPrimary, modifier = Modifier.size(HisaabSizes.iconNav))
+                }
+                Text("New Group", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = hk.inkPrimary)
+            }
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Text("A place for shared plans and expenses.", color = hk.inkSecondary, fontSize = 14.sp)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (error != null) {
                     Text(error!!, color = hk.crimsonText, fontSize = 12.sp)
@@ -1990,6 +1995,7 @@ private fun CreateGroupDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
+                    enabled = !submitting,
                     label = { Text("Group Name") },
                     placeholder = { Text("e.g. Pokhara Road Trip") },
                     singleLine = true,
@@ -1998,6 +2004,7 @@ private fun CreateGroupDialog(
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
+                    enabled = !submitting,
                     label = { Text("Description (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -2010,6 +2017,7 @@ private fun CreateGroupDialog(
                         FilterChip(
                             selected = currencyCode == code,
                             onClick = { currencyCode = code },
+                            enabled = !submitting,
                             label = { Text(code, fontSize = 12.sp) },
                         )
                     }
@@ -2018,17 +2026,15 @@ private fun CreateGroupDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Checkbox(checked = autoConfirm, onCheckedChange = { autoConfirm = it })
-                    Text(
-                        "Auto-confirm settlements",
-                        fontSize = 13.sp,
-                        color = hk.inkPrimary,
-                    )
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Auto-confirm settlements", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary)
+                        Text("Confirm recorded payments without receiver approval.", fontSize = 12.sp, color = hk.inkSecondary)
+                    }
+                    AutoConfirmSwitch(checked = autoConfirm, onCheckedChange = { autoConfirm = it }, enabled = !submitting)
                 }
             }
-        },
-        confirmButton = {
             Button(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                 enabled = !submitting && name.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
                 onClick = {
@@ -2075,13 +2081,8 @@ private fun CreateGroupDialog(
                     Text("Create Group", fontWeight = FontWeight.Bold)
                 }
             }
-        },
-        dismissButton = {
-            TextButton(enabled = !submitting, onClick = onDismiss) {
-                Text("Cancel", color = hk.inkSecondary)
-            }
-        },
-    )
+        }
+    }
 
     val cropUri = pendingCropUri
     if (cropUri != null) {

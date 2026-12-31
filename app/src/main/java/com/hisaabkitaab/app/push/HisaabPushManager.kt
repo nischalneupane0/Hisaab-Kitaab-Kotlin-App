@@ -26,6 +26,7 @@ object HisaabPushManager {
     fun targetTabForType(type: String): String = when {
         type == "EXPENSE_DELETED" || type == "GROUP_RENAMED" || type == "GROUP_UPDATED" -> "activity"
         type == "DEBT_REMINDER" -> "plan"
+        type == "SETTLEMENT_PENDING" -> "pending"
         type.startsWith("SETTLEMENT_") -> "settlements"
         type.startsWith("MEMBER_") || type == "ADDED_TO_GROUP" -> "members"
         else -> "expenses"

@@ -119,7 +119,7 @@ fun QrScannerScreen(
             Text(
                 "Scan Group Invite QR",
                 color = Color.White,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 fontSize = 18.sp,
             )
         }

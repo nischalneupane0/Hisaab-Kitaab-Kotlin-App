@@ -71,7 +71,6 @@ import com.hisaabkitaab.app.ui.theme.JetBrainsMonoFamily
 import com.hisaabkitaab.app.ui.theme.LocalCalendarSystem
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -2871,7 +2870,6 @@ private fun PaymentProofImage(proofUrl: String, myMemberId: String, modifier: Mo
         var bytes by remember { mutableStateOf(if (attempt == 0) cache.peek(proof.key) else null) }
         var ready by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
-        var showSpinner by remember { mutableStateOf(false) }
         LaunchedEffect(proof.url) {
             if (bytes != null) return@LaunchedEffect
             failed = false
@@ -2884,12 +2882,6 @@ private fun PaymentProofImage(proofUrl: String, myMemberId: String, modifier: Mo
                 throw e
             } catch (_: Exception) {
                 failed = true
-            }
-        }
-        LaunchedEffect(ready, failed) {
-            if (!ready && !failed) {
-                delay(100) // Avoid flashing a spinner for quick local reads.
-                showSpinner = true
             }
         }
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -2918,7 +2910,7 @@ private fun PaymentProofImage(proofUrl: String, myMemberId: String, modifier: Mo
                         Text("Retry", color = hk.settledText, fontWeight = FontWeight.Bold)
                     }
                 }
-            } else if (!ready && showSpinner) {
+            } else if (!ready) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(30.dp),
                     strokeWidth = 3.dp,
