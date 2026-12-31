@@ -191,6 +191,25 @@ data class ExpenseWriteResponse(
     val expense: ExpenseDto,
 )
 
+@Serializable
+data class ExpenseDeleteResponse(
+    val deleted: Boolean,
+    val deletedSettlementIds: List<String> = emptyList(),
+    val deletedPendingSettlementIds: List<String> = emptyList(),
+    val adjustedSettlements: List<AdjustedSettlement> = emptyList(),
+) {
+    @Serializable
+    data class AdjustedSettlement(val id: String, val amount: Long)
+
+    fun applyTo(settlements: List<SettlementDto>): List<SettlementDto> {
+        val removed = (deletedSettlementIds + deletedPendingSettlementIds).toSet()
+        val amounts = adjustedSettlements.associate { it.id to it.amount }
+        return settlements.filterNot { it.id in removed }.map { payment ->
+            amounts[payment.id]?.let { payment.copy(amount = it) } ?: payment
+        }
+    }
+}
+
 @Immutable
 @Serializable
 data class SettlementDto(

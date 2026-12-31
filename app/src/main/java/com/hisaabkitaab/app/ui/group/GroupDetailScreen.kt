@@ -71,6 +71,7 @@ import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.data.remote.GroupWebSocketClient
 import com.hisaabkitaab.app.data.remote.WsConnectionState
 import com.hisaabkitaab.app.push.HisaabPushManager
+import com.hisaabkitaab.app.push.LedgerSound
 import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.ToastKind
 import kotlinx.serialization.json.jsonObject
@@ -103,6 +104,7 @@ fun GroupDetailScreen(
     initialTab: String? = null,
     initialExpenseId: String? = null,
     focusNonce: Long = 0L,
+    onRefreshNotifications: () -> Unit,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -177,6 +179,9 @@ fun GroupDetailScreen(
     var editingExpense by remember { mutableStateOf<ExpenseDto?>(null) }
     var selectedExpenseDetail by remember { mutableStateOf<ExpenseDto?>(null) }
     var expenseToDelete by remember { mutableStateOf<ExpenseDto?>(null) }
+    var deletingExpense by remember(groupId) { mutableStateOf(false) }
+    var showBalance by remember(groupId) { mutableStateOf(false) }
+    var refreshVersion by remember(groupId) { mutableLongStateOf(0L) }
     var inviteDialogOpen by remember { mutableStateOf(false) }
     var receiptSettlement by remember { mutableStateOf<SettlementDto?>(null) }
     var viewingProofUrl by remember { mutableStateOf<String?>(null) }
@@ -206,6 +211,7 @@ fun GroupDetailScreen(
             }
             return
         }
+        val version = ++refreshVersion
         scope.launch {
             if (isPullRefresh) refreshing = true
             try {
@@ -216,14 +222,19 @@ fun GroupDetailScreen(
                     val newDetail = d.await()
                     val newExpenses = e.await().expenses
                     val newSettlements = s.await().settlements
+                    if (version != refreshVersion) return@coroutineScope
                     detail = newDetail
                     expenses = newExpenses
                     settlements = newSettlements
+                    receiptSettlement = receiptSettlement?.let { receipt ->
+                        newSettlements.firstOrNull { it.id == receipt.id && it.status == "CONFIRMED" }
+                    }
                     cacheStore.saveGroupBundle(
                         groupId,
                         CachedGroupBundle(newDetail, newExpenses, newSettlements),
                     )
                 }
+                if (version != refreshVersion) return@launch
                 error = null
                 if (!initialReceiptHandled && !initialReceiptId.isNullOrBlank()) {
                     val match = settlements.firstOrNull { it.id == initialReceiptId && it.status == "CONFIRMED" }
@@ -296,8 +307,19 @@ fun GroupDetailScreen(
                         val nTitle = obj?.get("title")?.jsonPrimitive?.content
                         val nBody = obj?.get("body")?.jsonPrimitive?.content
                         if (!nTitle.isNullOrBlank()) {
+                            if (HisaabPushManager.isViewingGroup(groupId)) {
+                                LedgerSound.playInApp(
+                                    context,
+                                    obj["type"]?.jsonPrimitive?.content.orEmpty(),
+                                    obj["id"]?.jsonPrimitive?.content,
+                                )
+                            }
                             showMessage(nTitle, nBody, ToastKind.INFO)
                         }
+                    }
+                    if (ev.type == "EXPENSE_DELETED") {
+                        cacheStore.invalidateGroupBundle(groupId)
+                        onRefreshNotifications()
                     }
                     if (ev.type == "GROUP_DELETED") {
                         cacheStore.removeGroup(groupId)
@@ -457,6 +479,12 @@ fun GroupDetailScreen(
         val memberMap = remember(data.members) { data.members.associateBy { it.id } }
         val activeMembers = remember(data.members) { data.members.filter { it.status != "LEFT" } }
         val myBalance = memberMap[myMemberId]?.netBalance ?: 0L
+        if (showBalance) {
+            BalanceDialog(
+                BalanceTarget(currency, mapOf(groupId to myBalance)), api, cacheStore,
+                onRefresh = { loadAll() }, onDismiss = { showBalance = false },
+            )
+        }
         val coverUrl = api.resolveAssetUrl(group.coverUrl)
 
         val pendingSettlements = remember(settlements) {
@@ -849,12 +877,16 @@ fun GroupDetailScreen(
                             HorizontalDivider(color = hk.border.copy(alpha = 0.5f))
 
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .clickable(onClickLabel = "Explain balance") { showBalance = true },
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("Your net balance:", fontSize = 13.sp, color = hk.inkSecondary)
+                                BalanceLabel("Details", hk.inkSecondary)
+                                Spacer(Modifier.width(10.dp))
                                 Text(
+                                    modifier = Modifier.weight(1f),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
                                     text = when {
                                         myBalance == 0L -> "All settled up!"
                                         myBalance > 0L -> "You are owed ${CurrencyFormatter.format(myBalance, currency)}"
@@ -1251,7 +1283,7 @@ fun GroupDetailScreen(
                                 )
                             }
                         }
-                    } else if (myBalance < 0L && topCreditorId != null) {
+                    } else if (oneGoMode && myBalance < 0L && topCreditorId != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1279,7 +1311,7 @@ fun GroupDetailScreen(
                             Button(
                                 onClick = {
                                     if (!requireOnline("settle in One-Go")) return@Button
-                                    val target = if (oneGoMode && oneGoPlan.collectorMemberId != null && oneGoPlan.collectorMemberId != myMemberId) {
+                                    val target = if (oneGoPlan.collectorMemberId != null && oneGoPlan.collectorMemberId != myMemberId) {
                                         oneGoPlan.collectorMemberId
                                     } else topCreditorId
                                     settleOneGoFlag = true
@@ -1783,35 +1815,46 @@ fun GroupDetailScreen(
         val toDelete = expenseToDelete
         if (toDelete != null) {
             AlertDialog(
-                onDismissRequest = { expenseToDelete = null },
+                onDismissRequest = { if (!deletingExpense) expenseToDelete = null },
                 containerColor = hk.card,
                 title = { Text("Delete expense?", fontWeight = FontWeight.Bold, color = hk.inkPrimary) },
                 text = {
                     Text(
-                        "Delete \"${toDelete.title}\" (${CurrencyFormatter.format(toDelete.totalAmount, currency)})? Balances will recalculate automatically.",
+                        "Delete \"${toDelete.title}\" (${CurrencyFormatter.format(toDelete.totalAmount, currency)})? " +
+                            "This removes related settlements, including confirmed ones. Shared payments keep the " +
+                            "amounts for other expenses. Balances will update. No money will be refunded.",
                         color = hk.inkSecondary,
                         fontSize = 13.sp,
                     )
                 },
                 confirmButton = {
                     Button(
+                        enabled = !deletingExpense,
                         colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
                         onClick = {
+                            if (deletingExpense) return@Button
+                            deletingExpense = true
                             scope.launch {
                                 try {
-                                    api.deleteExpense(groupId, toDelete.id)
+                                    val result = api.deleteExpense(groupId, toDelete.id)
+                                    expenses = expenses.filterNot { it.id == toDelete.id }
+                                    settlements = result.applyTo(settlements)
+                                    cacheStore.invalidateGroupBundle(groupId)
+                                    onRefreshNotifications()
                                     expenseToDelete = null
                                     showMessage("Expense deleted", "\"${toDelete.title}\" removed and balances updated.", ToastKind.INFO)
                                     loadAll()
                                 } catch (e: Exception) {
                                     showMessage("Delete failed", e.message ?: "Please try again.", ToastKind.ERROR)
+                                } finally {
+                                    deletingExpense = false
                                 }
                             }
                         },
                     ) { Text("Delete", fontWeight = FontWeight.Bold) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { expenseToDelete = null }) {
+                    TextButton(enabled = !deletingExpense, onClick = { expenseToDelete = null }) {
                         Text("Cancel", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
                     }
                 },
@@ -1915,27 +1958,40 @@ private fun TransferRowCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            MemberAvatar(name = fromMember?.displayName ?: "?", avatarUrl = fromMember?.avatarUrl, size = 28.dp)
-            Text(
-                fromMember?.displayName ?: "?",
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = hk.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
                 modifier = Modifier.weight(1f),
-            )
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MemberAvatar(name = fromMember?.displayName ?: "?", avatarUrl = fromMember?.avatarUrl, size = 28.dp)
+                Text(
+                    fromMember?.displayName ?: "?",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = hk.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = hk.brassText, modifier = Modifier.size(HisaabSizes.iconInline))
-            MemberAvatar(name = toMember?.displayName ?: "?", avatarUrl = toMember?.avatarUrl, size = 28.dp, ringColor = hk.settled)
-            Text(
-                toMember?.displayName ?: "?",
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = hk.settledText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
                 modifier = Modifier.weight(1f),
-            )
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MemberAvatar(name = toMember?.displayName ?: "?", avatarUrl = toMember?.avatarUrl, size = 28.dp, ringColor = hk.settled)
+                Text(
+                    toMember?.displayName ?: "?",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = hk.settledText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
         }
 
         Row(

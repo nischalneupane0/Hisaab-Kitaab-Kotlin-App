@@ -13,10 +13,10 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 object HisaabPushManager {
-    const val CHANNEL_EXPENSES = "hk_expenses"
-    const val CHANNEL_SETTLEMENTS = "hk_settlements"
-    const val CHANNEL_REMINDERS = "hk_reminders"
-    const val CHANNEL_GROUP_ACTIVITY = "hk_group_activity"
+    const val CHANNEL_EXPENSES = "hk_expenses_ledger"
+    const val CHANNEL_SETTLEMENTS = "hk_settlements_ledger"
+    const val CHANNEL_REMINDERS = "hk_reminders_ledger"
+    const val CHANNEL_GROUP_ACTIVITY = "hk_group_activity_ledger"
 
     const val EXTRA_GROUP_ID = "hk_extra_group_id"
     const val EXTRA_TARGET_TAB = "hk_extra_target_tab"
@@ -86,6 +86,20 @@ object HisaabPushManager {
                 description = "New members joining, group renames, and cover updates."
             },
         )
+        // Android fixes a channel's sound at creation. Carry over mute and custom choices on upgrade.
+        channels.forEach { channel ->
+            val previous = nm.getNotificationChannel(channel.id.removeSuffix("_ledger"))
+            if (previous != null) {
+                channel.importance = previous.importance
+                channel.enableVibration(previous.shouldVibrate())
+            }
+            val sound = when {
+                previous == null -> LedgerSound.uri(context)
+                previous.sound == android.provider.Settings.System.DEFAULT_NOTIFICATION_URI -> LedgerSound.uri(context)
+                else -> previous.sound
+            }
+            channel.setSound(sound, LedgerSound.attributes)
+        }
         nm.createNotificationChannels(channels)
     }
 

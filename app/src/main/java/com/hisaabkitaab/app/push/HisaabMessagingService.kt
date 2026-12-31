@@ -77,7 +77,10 @@ class HisaabMessagingService : FirebaseMessagingService() {
             ?: "${groupId}_${System.currentTimeMillis()}"
 
         // Suppress duplicate OS tray notification if user is actively viewing this exact group on screen
-        if (HisaabPushManager.isViewingGroup(groupId)) return
+        if (HisaabPushManager.isViewingGroup(groupId)) {
+            LedgerSound.playInApp(this, type, notificationIdKey)
+            return
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -88,6 +91,7 @@ class HisaabMessagingService : FirebaseMessagingService() {
         }
 
         HisaabPushManager.ensureNotificationChannels(this)
+        if (!LedgerSound.alerts.claim(notificationIdKey)) return
 
         val channelId = HisaabPushManager.channelForType(type)
         val avatarBitmap = loadCircularAvatarBitmap(app, actorAvatarUrl, actorName ?: title)
@@ -136,7 +140,10 @@ class HisaabMessagingService : FirebaseMessagingService() {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicPlaceholder)
             .setAutoCancel(true)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setDefaults(NotificationCompat.DEFAULT_LIGHTS or NotificationCompat.DEFAULT_VIBRATE)
+            .setSound(LedgerSound.uri(this))
+            .setOnlyAlertOnce(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setGroup(groupKey)
             .setContentIntent(pendingIntent)
             .build()
@@ -154,6 +161,8 @@ class HisaabMessagingService : FirebaseMessagingService() {
                 .setContentText("New group activity")
                 .setGroup(groupKey)
                 .setGroupSummary(true)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                .setSilent(true)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
                 .build()

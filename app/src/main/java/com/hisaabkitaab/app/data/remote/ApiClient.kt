@@ -208,6 +208,9 @@ class ApiClient(
     suspend fun listGroups(): GroupListResponse =
         execute("GET", "/groups", GroupListResponse.serializer())
 
+    suspend fun balanceBreakdown(groupId: String): BalanceBreakdown =
+        execute("GET", "/groups/$groupId/balance-breakdown", BalanceBreakdown.serializer())
+
     @Serializable
     private data class CreateGroupReq(
         val name: String,
@@ -416,13 +419,12 @@ class ApiClient(
             jsonBody(req),
         )
 
-    suspend fun deleteExpense(groupId: String, expenseId: String) {
+    suspend fun deleteExpense(groupId: String, expenseId: String): ExpenseDeleteResponse =
         execute(
             "DELETE",
             "/groups/$groupId/expenses/$expenseId",
-            MapSerializer(String.serializer(), JsonElement.serializer()),
+            ExpenseDeleteResponse.serializer(),
         )
-    }
 
     // --- Settlements ---
 

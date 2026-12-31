@@ -407,6 +407,7 @@ class MainActivity : ComponentActivity() {
                             initialReceiptId = rId,
                             initialTab = tabArg,
                             initialExpenseId = expId,
+                            onRefreshNotifications = { refreshNotifications() },
                             focusNonce = nonce,
                             onBack = { navController.popBackStack() },
                             onOpenSettings = { navController.navigate("group/$gId/settings") },

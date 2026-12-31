@@ -6,6 +6,7 @@ import com.hisaabkitaab.app.HisaabKitaabApp
 import com.hisaabkitaab.app.core.security.AppCrypto
 import com.hisaabkitaab.app.core.security.SecurityValidators
 import com.hisaabkitaab.app.data.model.ExpenseDto
+import com.hisaabkitaab.app.data.model.BalanceBreakdown
 import com.hisaabkitaab.app.data.model.GroupDetailResponse
 import com.hisaabkitaab.app.data.model.GroupSummaryDto
 import com.hisaabkitaab.app.data.model.NotificationDto
@@ -125,7 +126,9 @@ class LocalCacheStore(context: Context) {
                 json.encodeToString(CachedGroupBundle.serializer(), bundle)
             }.getOrNull() ?: return@launch
             val encrypted = AppCrypto.encryptString(encoded) ?: return@launch
-            prefs.edit().putString("$KEY_GROUP_PREFIX$groupId", encrypted).apply()
+            if (memoryBundles[groupId] === bundle) {
+                prefs.edit().putString("$KEY_GROUP_PREFIX$groupId", encrypted).apply()
+            }
         }
     }
 
@@ -174,14 +177,27 @@ class LocalCacheStore(context: Context) {
         }
     }
 
-    fun removeGroup(groupId: String) {
+    fun getBreakdown(groupId: String): BalanceBreakdown? {
+        val raw = readEncrypted("balance_$groupId") ?: return null
+        return runCatching { json.decodeFromString(BalanceBreakdown.serializer(), raw) }.getOrNull()
+    }
+
+    fun saveBreakdown(data: BalanceBreakdown) {
+        val raw = json.encodeToString(BalanceBreakdown.serializer(), data)
+        val encrypted = AppCrypto.encryptString(raw) ?: return
+        prefs.edit().putString("balance_${data.groupId}", encrypted).apply()
+    }
+
+    fun invalidateGroupBundle(groupId: String) {
         memoryBundles.remove(groupId)
+        prefs.edit().remove("$KEY_GROUP_PREFIX$groupId").remove("balance_$groupId").apply()
+    }
+
+    fun removeGroup(groupId: String) {
+        invalidateGroupBundle(groupId)
         val current = getGroups()
         if (current != null) {
             saveGroups(current.filterNot { it.id == groupId })
-        }
-        ioScope.launch {
-            prefs.edit().remove("$KEY_GROUP_PREFIX$groupId").apply()
         }
     }
 
