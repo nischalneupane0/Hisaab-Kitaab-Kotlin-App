@@ -2,6 +2,7 @@ package com.hisaabkitaab.app.data.local
 
 import android.content.Context
 import android.util.Base64
+import coil.Coil
 import com.hisaabkitaab.app.HisaabKitaabApp
 import com.hisaabkitaab.app.core.security.AppCrypto
 import com.hisaabkitaab.app.core.security.SecurityValidators
@@ -66,6 +67,7 @@ class LocalCacheStore(context: Context) {
     private val memoryMemberQrs = ConcurrentHashMap<String, List<PaymentQrDto>>()
     private val memoryQrImages = ConcurrentHashMap<String, ByteArray>()
     private val qrCacheDir: File by lazy { File(appContext.filesDir, "qr_cache") }
+    internal val paymentProofs = PaymentProofCache(disk = { Coil.imageLoader(appContext).diskCache })
 
     fun warmUp() {
         getGroups()
@@ -350,6 +352,7 @@ class LocalCacheStore(context: Context) {
         memoryBundles.clear()
         memoryMemberQrs.clear()
         memoryQrImages.clear()
+        paymentProofs.clearMemory()
         prefs.edit().clear().apply()
         ioScope.launch {
             runCatching { qrCacheDir.deleteRecursively() }

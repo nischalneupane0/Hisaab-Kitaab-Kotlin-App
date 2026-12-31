@@ -51,7 +51,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.hisaabkitaab.app.BuildConfig
+import com.hisaabkitaab.app.HisaabKitaabApp
 import com.hisaabkitaab.app.core.date.BsDate
 import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
@@ -59,6 +62,7 @@ import com.hisaabkitaab.app.core.math.*
 import com.hisaabkitaab.app.core.media.CoverImageCompressor
 import com.hisaabkitaab.app.core.media.QrGallerySaver
 import com.hisaabkitaab.app.data.local.LocalCacheStore
+import com.hisaabkitaab.app.data.local.PaymentProof
 import com.hisaabkitaab.app.data.model.*
 import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.ui.components.*
@@ -66,6 +70,8 @@ import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.JetBrainsMonoFamily
 import com.hisaabkitaab.app.ui.theme.LocalCalendarSystem
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -2070,6 +2076,10 @@ fun SettleUpDialog(
                                                     contentType = compressed.mimeType,
                                                 )
                                                 finalSettlement = res.settlement.copy(proofUrl = uploaded.proofUrl)
+                                                api.resolveAssetUrl(uploaded.proofUrl)?.let { url ->
+                                                    val proof = PaymentProof(url, myMemberId)
+                                                    cacheStore.paymentProofs.load(proof.key, refresh = true) { compressed.bytes }
+                                                }
                                             }
                                         }
                                         uploadingProof = false
@@ -2464,6 +2474,7 @@ fun InviteDialog(
 @Composable
 fun PaymentReceiptDialog(
     api: ApiClient,
+    myMemberId: String,
     settlement: SettlementDto,
     groupName: String,
     currencyCode: String,
@@ -2683,10 +2694,9 @@ fun PaymentReceiptDialog(
                                     .clickable { proofZoomOpen = true }
                                     .padding(6.dp),
                             ) {
-                                AsyncImage(
-                                    model = resolvedProofUrl,
-                                    contentDescription = "Payment screenshot proof",
-                                    contentScale = ContentScale.Fit,
+                                PaymentProofImage(
+                                    proofUrl = resolvedProofUrl,
+                                    myMemberId = myMemberId,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 120.dp, max = 190.dp),
@@ -2759,6 +2769,7 @@ fun PaymentReceiptDialog(
     if (proofZoomOpen && !resolvedProofUrl.isNullOrBlank()) {
         PaymentProofViewerDialog(
             proofUrl = resolvedProofUrl,
+            myMemberId = myMemberId,
             onDismiss = { proofZoomOpen = false },
         )
     }
@@ -2767,6 +2778,7 @@ fun PaymentReceiptDialog(
 @Composable
 fun PaymentProofViewerDialog(
     proofUrl: String,
+    myMemberId: String,
     onDismiss: () -> Unit,
 ) {
     val hk = LocalHisaabColors.current
@@ -2815,10 +2827,9 @@ fun PaymentProofViewerDialog(
                         .border(1.dp, hk.border.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                         .padding(8.dp),
                 ) {
-                    AsyncImage(
-                        model = proofUrl,
-                        contentDescription = "Payment screenshot",
-                        contentScale = ContentScale.Fit,
+                    PaymentProofImage(
+                        proofUrl = proofUrl,
+                        myMemberId = myMemberId,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 220.dp, max = 440.dp),
@@ -2843,6 +2854,76 @@ fun PaymentProofViewerDialog(
                         Text("Close", fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaymentProofImage(proofUrl: String, myMemberId: String, modifier: Modifier) {
+    val hk = LocalHisaabColors.current
+    val context = LocalContext.current
+    val app = context.applicationContext as HisaabKitaabApp
+    val cache = app.cacheStore.paymentProofs
+    val proof = remember(proofUrl, myMemberId) { PaymentProof(proofUrl, myMemberId) }
+    var attempt by remember(proof.key) { mutableIntStateOf(0) }
+    key(proof.key, attempt) {
+        var bytes by remember { mutableStateOf(if (attempt == 0) cache.peek(proof.key) else null) }
+        var ready by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
+        var showSpinner by remember { mutableStateOf(false) }
+        LaunchedEffect(proof.url) {
+            if (bytes != null) return@LaunchedEffect
+            failed = false
+            try {
+                bytes = cache.load(proof.key, refresh = attempt > 0) {
+                    proof.download(app.apiClient.imageHttpClient)
+                }
+                failed = bytes == null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed = true
+            }
+        }
+        LaunchedEffect(ready, failed) {
+            if (!ready && !failed) {
+                delay(100) // Avoid flashing a spinner for quick local reads.
+                showSpinner = true
+            }
+        }
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            bytes?.let { image ->
+                val request = remember(image) {
+                    ImageRequest.Builder(context)
+                        .data(image)
+                        .memoryCacheKey(proof.key)
+                        .diskCachePolicy(CachePolicy.DISABLED) // Only persist the encrypted bytes.
+                        .size(CoverImageCompressor.PROOF_PRIMARY_MAX_EDGE)
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = "Payment screenshot",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth(),
+                    onSuccess = { ready = true },
+                    onError = { failed = true },
+                )
+            }
+            if (failed) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Couldn’t load screenshot", color = hk.inkSecondary, fontSize = 13.sp)
+                    TextButton(onClick = { attempt++ }) {
+                        Text("Retry", color = hk.settledText, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else if (!ready && showSpinner) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(30.dp),
+                    strokeWidth = 3.dp,
+                    color = hk.settledText,
+                )
             }
         }
     }

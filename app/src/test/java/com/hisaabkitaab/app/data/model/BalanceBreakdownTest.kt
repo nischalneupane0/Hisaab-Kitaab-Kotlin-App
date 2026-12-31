@@ -21,14 +21,14 @@ class BalanceBreakdownTest {
     }
 
     @Test
-    fun snapshotKeepsSidesAndCurrenciesSeparate() {
-        val groups = listOf(
-            GroupSummaryDto("g1", "A", myNetBalance = -100),
-            GroupSummaryDto("g2", "B", myNetBalance = -200),
-            GroupSummaryDto("g3", "C", myNetBalance = 80),
-            GroupSummaryDto("g4", "D", currencyCode = "USD", myNetBalance = 700),
-        )
-        assertEquals(-300L, BalanceTarget.snapshot(groups, "NPR", false).total)
-        assertEquals(80L, BalanceTarget.snapshot(groups, "NPR", true).total)
+    fun sheetMatchesOnlyTheOpenGroupMemberCurrencyAndBalance() {
+        val target = BalanceTarget("g1", "me", "NPR", 0L)
+        val sheet = BalanceBreakdown("g1", "Group", "NPR", "me", 0L, emptyList(), emptyList())
+        assertTrue(target.matches(sheet))
+        assertFalse(target.matches(sheet.copy(groupId = "g2")))
+        assertFalse(target.matches(sheet.copy(myMemberId = "someone-else")))
+        assertFalse(target.matches(sheet.copy(currencyCode = "USD")))
+        assertFalse(target.copy(total = 100L).matches(sheet))
+        assertFalse(target.copy(total = 100L).matches(sheet.copy(balance = 100L)))
     }
 }

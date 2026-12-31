@@ -1,20 +1,17 @@
 package com.hisaabkitaab.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -29,14 +26,6 @@ import com.hisaabkitaab.app.ui.theme.*
 import kotlinx.coroutines.*
 
 @Composable
-fun BalanceLabel(label: String, tint: Color, compact: Boolean = false) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(label, color = tint, fontSize = if (compact) 10.sp else 12.sp, fontWeight = FontWeight.Bold)
-        Icon(Icons.Rounded.Info, "Explain balance", tint = tint, modifier = Modifier.size(if (compact) 15.dp else 17.dp))
-    }
-}
-
-@Composable
 fun BalanceDialog(
     target: BalanceTarget,
     api: ApiClient,
@@ -46,30 +35,22 @@ fun BalanceDialog(
 ) {
     val hk = LocalHisaabColors.current
     val online = LocalIsOnline.current
-    var groups by remember(target, online) { mutableStateOf<List<BalanceBreakdown>?>(null) }
+    var sheet by remember(target, online) { mutableStateOf<BalanceBreakdown?>(null) }
     var failure by remember(target, online) { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(target, online, attempt) {
         failure = null
         try {
             val data = withContext(Dispatchers.IO) {
-                target.amounts.keys.chunked(3).flatMap { ids ->
-                    ids.map { id ->
-                        async {
-                            val group = if (online) api.balanceBreakdown(id) else cache.getBreakdown(id)
-                            if (group == null || group.groupId != id || group.currencyCode != target.currency ||
-                                group.balance != target.amounts[id] || !group.reconciles()
-                            ) return@async null
-                            if (online) runCatching { cache.saveBreakdown(group) }
-                            group
-                        }
-                    }.awaitAll()
-                }
+                val group = if (online) api.balanceBreakdown(target.groupId) else cache.getBreakdown(target.groupId)
+                if (group == null || !target.matches(group)) return@withContext null
+                if (online) runCatching { cache.saveBreakdown(group) }
+                group
             }
-            if (data.any { it == null }) {
+            if (data == null) {
                 failure = if (online) "This balance has changed. Refresh to see the latest breakdown."
                     else "Connect to load the full breakdown for this balance."
-            } else groups = data.filterNotNull()
+            } else sheet = data
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -78,84 +59,153 @@ fun BalanceDialog(
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(24.dp), color = hk.card,
-            modifier = Modifier.widthIn(max = 510.dp).fillMaxWidth(.93f).fillMaxHeight(.84f),
-        ) {
-            Column {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Explain my balance", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
-                        color = hk.inkPrimary, modifier = Modifier.weight(1f))
-                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close", tint = hk.inkSecondary) }
-                }
-                val loaded = groups
-                when {
-                    failure != null -> Column(
-                        Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
+        BoxWithConstraints(Modifier.widthIn(max = 510.dp).fillMaxWidth(.94f)) {
+            val compact = maxHeight < 530.dp
+            Surface(
+                shape = RoundedCornerShape(24.dp), color = hk.card,
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(max = maxHeight * (if (compact) .95f else .87f)),
+            ) {
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 10.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(failure.orEmpty(), color = hk.inkSecondary)
-                        if (online) TextButton(onClick = { onRefresh(); attempt++ }) {
-                            Text("Refresh", color = hk.crimsonText)
+                        Text("Balance Sheet", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
+                            color = hk.inkPrimary, modifier = Modifier.weight(1f))
+                        TextButton(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.textButtonColors(
+                                containerColor = hk.crimsonSoft, contentColor = hk.crimsonText,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text("Close", fontWeight = FontWeight.Bold)
                         }
                     }
-                    loaded == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = hk.crimsonText)
-                    }
-                    else -> {
-                        val credit = loaded.sumOf { g -> g.lines.sumOf { it.impact.coerceAtLeast(0L) } }
-                        val debit = credit - target.total
-                        Text(
-                            (if (online) "" else "Saved copy · ") + "Expenses and confirmed payments",
-                            color = hk.inkSecondary, fontSize = 12.sp,
-                            modifier = Modifier.padding(start = 18.dp, bottom = 12.dp),
-                        )
-                        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                            loaded.forEach { group ->
-                                val people = group.members.associateBy { it.id }
+                    val loaded = sheet
+                    when {
+                        failure != null -> Column(
+                            Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(failure.orEmpty(), color = hk.inkSecondary)
+                            if (online) TextButton(onClick = { onRefresh(); attempt++ }) {
+                                Text("Refresh", color = hk.crimsonText)
+                            }
+                        }
+                        loaded == null -> Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = hk.crimsonText)
+                        }
+                        else -> {
+                            val credit = remember(loaded) {
+                                loaded.lines.sumOf { it.impact.coerceAtLeast(0L) }
+                            }
+                            val people = remember(loaded) {
+                                loaded.members.associateBy { it.id }
+                            }
+                            LazyColumn(
+                                Modifier.weight(1f, fill = false).fillMaxWidth(),
+                                contentPadding = PaddingValues(bottom = 8.dp),
+                            ) {
+                                item {
+                                    BalanceSummary(target, credit, loaded.name, online)
+                                }
                                 item {
                                     Row(
-                                        Modifier.fillMaxWidth().background(hk.cardAlt).padding(horizontal = 18.dp, vertical = 10.dp),
+                                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Text(group.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary,
-                                            modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        if (loaded.size > 1) SignedAmount(group.balance, target.currency)
+                                        Text(
+                                            "Transactions (${loaded.lines.size})",
+                                            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text("Balance impact", fontSize = 12.sp, color = hk.inkMuted)
                                     }
+                                    HorizontalDivider(color = hk.border.copy(alpha = .65f))
                                 }
-                                items(group.lines) { line ->
-                                    BalanceRow(line, group, people)
-                                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = hk.border)
+                                items(loaded.lines, key = { it.id }) { line ->
+                                    BalanceRow(line, loaded, people)
+                                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = hk.border.copy(alpha = .52f))
+                                }
+                                if (loaded.lines.isEmpty()) item {
+                                    Text("No transactions yet.", color = hk.inkSecondary, modifier = Modifier.padding(18.dp))
+                                }
+                                item {
+                                    Text(
+                                        "Only confirmed payments affect your balance.",
+                                        fontSize = 12.sp, lineHeight = 16.sp, color = hk.inkMuted,
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                                    )
                                 }
                             }
-                        }
-                        Column(Modifier.fillMaxWidth().background(hk.cardAlt).padding(horizontal = 18.dp, vertical = 14.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("Added", color = hk.inkSecondary, fontSize = 11.sp)
-                                    SignedAmount(credit, target.currency)
+                            if (!compact) {
+                                Row(
+                                    Modifier.fillMaxWidth().background(hk.cardAlt).padding(horizontal = 18.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Final balance", color = hk.inkPrimary, fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                    SignedAmount(target.total, target.currency, large = true)
                                 }
-                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                    Text("Deducted", color = hk.inkSecondary, fontSize = 11.sp)
-                                    SignedAmount(-debit, target.currency)
-                                }
-                            }
-                            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = hk.border)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(when {
-                                    target.total > 0 -> "You are owed"
-                                    target.total < 0 -> "You owe"
-                                    else -> "All settled"
-                                }, fontSize = 14.sp, color = hk.inkPrimary, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f))
-                                SignedAmount(target.total, target.currency, true)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BalanceSummary(target: BalanceTarget, credit: Long, name: String, online: Boolean) {
+    val hk = LocalHisaabColors.current
+    val positive = target.total > 0
+    val settled = target.total == 0L
+    val tint = when {
+        settled -> hk.inkPrimary
+        positive -> hk.settledText
+        else -> hk.crimsonText
+    }
+    val tone = when {
+        settled -> hk.cardAlt
+        positive -> hk.settledSoft
+        else -> hk.crimsonSoft
+    }
+    val title = when {
+        settled -> "All settled"
+        positive -> "You are owed"
+        else -> "You owe"
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)
+            .background(tone, RoundedCornerShape(18.dp))
+            .border(1.dp, tint.copy(alpha = .17f), RoundedCornerShape(18.dp))
+            .padding(15.dp),
+    ) {
+        Text(
+            (if (online) "" else "Saved copy · ") + name,
+            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = hk.inkSecondary,
+        )
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = tint,
+            modifier = Modifier.padding(top = 7.dp))
+        Text(
+            CurrencyFormatter.format(kotlin.math.abs(target.total), target.currency),
+            fontFamily = JetBrainsMonoFamily, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold,
+            lineHeight = 30.sp, color = tint,
+        )
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = tint.copy(alpha = .18f))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Added", fontSize = 11.sp, color = hk.inkSecondary)
+                SignedAmount(credit, target.currency)
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                Text("Deducted", fontSize = 11.sp, color = hk.inkSecondary)
+                SignedAmount(target.total - credit, target.currency)
             }
         }
     }
@@ -172,6 +222,7 @@ private fun SignedAmount(value: Long, currency: String, large: Boolean = false) 
             else -> hk.inkMuted
         },
         fontFamily = JetBrainsMonoFamily, fontSize = if (large) 17.sp else 13.sp, fontWeight = FontWeight.Bold,
+        textAlign = androidx.compose.ui.text.style.TextAlign.End,
     )
 }
 
@@ -191,31 +242,44 @@ private fun BalanceRow(
         group.myMemberId -> "Payment received"
         else -> "Payment sent"
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f).padding(end = 6.dp)) {
-                Text(title, color = hk.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 13.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = hk.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 20.sp)
                 Text(NepaliDateConverter.formatDate(line.date, calendar), color = hk.inkMuted, fontSize = 11.sp)
             }
-            SignedAmount(line.impact, group.currencyCode)
+            val background = when {
+                line.impact > 0 -> hk.settledSoft
+                line.impact < 0 -> hk.crimsonSoft
+                else -> hk.cardAlt
+            }
+            Box(Modifier.background(background, RoundedCornerShape(9.dp)).padding(horizontal = 8.dp, vertical = 5.dp)) {
+                SignedAmount(line.impact, group.currencyCode)
+            }
         }
         line.payers.forEach { payer ->
-            val person = members[payer.id]
-            Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                MemberAvatar(label(payer.id), person?.avatarUrl, size = 26.dp)
-                if (recipient == null) {
-                    Text("${label(payer.id)} paid ${money(payer.amount)}", color = hk.inkSecondary, fontSize = 12.sp)
-                } else {
-                    Text("${label(payer.id)} → ${label(recipient)}", color = hk.inkSecondary,
-                        fontSize = 12.sp, modifier = Modifier.weight(1f, fill = false))
-                    MemberAvatar(label(recipient), members[recipient]?.avatarUrl, size = 26.dp)
+            Row(Modifier.fillMaxWidth().padding(top = 9.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MemberAvatar(label(payer.id), members[payer.id]?.avatarUrl, size = 30.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (recipient == null) "${label(payer.id)} paid ${money(payer.amount)}"
+                        else "${label(payer.id)} → ${label(recipient)}",
+                        color = hk.inkPrimary, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                    if (recipient == null && line.payers.size == 1) {
+                        Text("Your share  ${money(line.share)}", color = hk.inkSecondary, fontSize = 12.sp)
+                    }
+                }
+                if (recipient != null) {
+                    MemberAvatar(label(recipient), members[recipient]?.avatarUrl, size = 30.dp, ringColor = hk.settled)
                 }
             }
         }
-        if (recipient == null) {
+        if (recipient == null && line.payers.size > 1) {
             Text("Your share  ${money(line.share)}", color = hk.inkSecondary, fontSize = 12.sp,
-                modifier = Modifier.padding(start = 33.dp, top = 2.dp))
+                modifier = Modifier.padding(start = 38.dp, top = 5.dp))
         }
     }
 }

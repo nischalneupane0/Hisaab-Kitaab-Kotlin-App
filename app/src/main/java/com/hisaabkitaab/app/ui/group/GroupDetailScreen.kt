@@ -184,7 +184,7 @@ fun GroupDetailScreen(
     var refreshVersion by remember(groupId) { mutableLongStateOf(0L) }
     var inviteDialogOpen by remember { mutableStateOf(false) }
     var receiptSettlement by remember { mutableStateOf<SettlementDto?>(null) }
-    var viewingProofUrl by remember { mutableStateOf<String?>(null) }
+    var viewingProofId by remember(groupId) { mutableStateOf<String?>(null) }
     var initialReceiptHandled by remember(groupId, initialReceiptId, focusNonce) { mutableStateOf(false) }
     var initialExpenseHandled by remember(groupId, initialExpenseId, focusNonce) { mutableStateOf(false) }
     var initialScrollHandled by remember(groupId, initialTab, focusNonce) { mutableStateOf(false) }
@@ -265,6 +265,24 @@ fun GroupDetailScreen(
 
     LaunchedEffect(groupId, focusNonce, isOnline) {
         loadAll()
+    }
+
+    // Pick up corrections made while the socket was suspended or the group was in the background.
+    DisposableEffect(lifecycleOwner, groupId, isOnline) {
+        var paused = false
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) paused = true
+            if (event == Lifecycle.Event.ON_RESUME && paused) {
+                paused = false
+                scheduleDebouncedRefresh()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == GroupTab.SETTLEMENTS && !loading) scheduleDebouncedRefresh()
     }
 
     // Automatically open the exact expense detail when redirected from an expense push/notification
@@ -481,7 +499,7 @@ fun GroupDetailScreen(
         val myBalance = memberMap[myMemberId]?.netBalance ?: 0L
         if (showBalance) {
             BalanceDialog(
-                BalanceTarget(currency, mapOf(groupId to myBalance)), api, cacheStore,
+                BalanceTarget(groupId, myMemberId, currency, myBalance), api, cacheStore,
                 onRefresh = { loadAll() }, onDismiss = { showBalance = false },
             )
         }
@@ -878,11 +896,13 @@ fun GroupDetailScreen(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    .clickable(onClickLabel = "Explain balance") { showBalance = true },
+                                    .clickable(onClickLabel = "Open Balance Sheet") { showBalance = true },
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                BalanceLabel("Details", hk.inkSecondary)
+                                Text("Balance Sheet", color = hk.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(5.dp))
+                                Icon(Icons.Rounded.Info, null, tint = hk.inkSecondary, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     modifier = Modifier.weight(1f),
@@ -954,7 +974,7 @@ fun GroupDetailScreen(
                                         val proofUrl = api.resolveAssetUrl(s.proofUrl)
                                         if (!proofUrl.isNullOrBlank()) {
                                             OutlinedButton(
-                                                onClick = { viewingProofUrl = proofUrl },
+                                                onClick = { viewingProofId = s.id },
                                                 shape = RoundedCornerShape(10.dp),
                                                 border = BorderStroke(1.dp, hk.border),
                                                 colors = ButtonDefaults.outlinedButtonColors(
@@ -1709,8 +1729,8 @@ fun GroupDetailScreen(
                                 currency = currency,
                                 calendarSystem = calendarSystem,
                                 onOpenReceipt = { receiptSettlement = s },
-                                onViewProof = api.resolveAssetUrl(s.proofUrl)?.let { url ->
-                                    { viewingProofUrl = url }
+                                onViewProof = api.resolveAssetUrl(s.proofUrl)?.let {
+                                    { viewingProofId = s.id }
                                 },
                             )
                         }
@@ -1910,6 +1930,7 @@ fun GroupDetailScreen(
         if (receipt != null) {
             PaymentReceiptDialog(
                 api = api,
+                myMemberId = myMemberId,
                 settlement = receipt,
                 groupName = group.name,
                 currencyCode = currency,
@@ -1920,11 +1941,14 @@ fun GroupDetailScreen(
             )
         }
 
-        val activeProofUrl = viewingProofUrl
+        val activeProofUrl = viewingProofId?.let { id ->
+            api.resolveAssetUrl(settlements.firstOrNull { it.id == id }?.proofUrl)
+        }
         if (!activeProofUrl.isNullOrBlank()) {
             PaymentProofViewerDialog(
                 proofUrl = activeProofUrl,
-                onDismiss = { viewingProofUrl = null },
+                myMemberId = myMemberId,
+                onDismiss = { viewingProofId = null },
             )
         }
     }
@@ -2354,6 +2378,27 @@ private fun MemberRowCard(
 }
 
 @Composable
+private fun SettlementParty(
+    label: String,
+    member: GroupMemberDto?,
+    nameColor: Color,
+    ringColor: Color,
+) {
+    val hk = LocalHisaabColors.current
+    val name = member?.displayName?.takeIf { it.isNotBlank() } ?: "Former member"
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        MemberAvatar(name, member?.avatarUrl, size = 32.dp, ringColor = ringColor)
+        Text(label, color = hk.inkMuted, fontSize = 12.sp, modifier = Modifier.widthIn(min = 34.dp))
+        Text(name, color = nameColor, fontSize = 14.sp, lineHeight = 19.sp,
+            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
 private fun SettlementRowCard(
     settlement: SettlementDto,
     fromMember: GroupMemberDto?,
@@ -2388,78 +2433,44 @@ private fun SettlementRowCard(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            MemberAvatar(
-                name = fromMember?.displayName ?: "?",
-                avatarUrl = fromMember?.avatarUrl,
-                size = 26.dp,
-            )
-            Text(
-                fromMember?.displayName ?: "?",
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = hk.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Icon(
-                Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-                tint = hk.brassText,
-                modifier = Modifier.size(HisaabSizes.iconInline),
-            )
-            MemberAvatar(
-                name = toMember?.displayName ?: "?",
-                avatarUrl = toMember?.avatarUrl,
-                size = 26.dp,
-                ringColor = hk.settled,
-            )
-            Text(
-                toMember?.displayName ?: "?",
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = hk.settledText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                CurrencyFormatter.format(settlement.amount, currency),
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 14.sp,
-                color = hk.inkPrimary,
-            )
-        }
-        Text(
-            settledTime,
-            fontSize = 11.sp,
-            color = hk.inkMuted,
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PaymentMethodBadge(settlement.paymentMethod)
+            Box(Modifier.weight(1f)) {
                 Text(
-                    settlement.status,
-                    fontSize = 10.sp,
+                    settlement.status.lowercase().replaceFirstChar { it.uppercase() },
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = statusText,
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(statusBg)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
+            }
+            Text(
+                CurrencyFormatter.format(settlement.amount, currency),
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp,
+                color = hk.inkPrimary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettlementParty("From", fromMember, hk.inkPrimary, hk.brass)
+            SettlementParty("To", toMember, hk.settledText, hk.settled)
+        }
+        HorizontalDivider(color = hk.border.copy(alpha = .55f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                PaymentMethodBadge(settlement.paymentMethod)
+                Text(settledTime, fontSize = 11.sp, lineHeight = 15.sp, color = hk.inkMuted)
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,

@@ -65,13 +65,11 @@ import com.hisaabkitaab.app.core.update.AppUpdateInfo
 import com.hisaabkitaab.app.core.update.UpdateCheckResult
 import com.hisaabkitaab.app.data.local.LocalCacheStore
 import com.hisaabkitaab.app.data.model.GroupSummaryDto
-import com.hisaabkitaab.app.data.model.BalanceTarget
-import com.hisaabkitaab.app.ui.components.BalanceDialog
-import com.hisaabkitaab.app.ui.components.BalanceLabel
 import com.hisaabkitaab.app.data.model.NotificationDto
 import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiClient
 import com.hisaabkitaab.app.push.HisaabPushManager
+import com.hisaabkitaab.app.ui.auth.SignInMotion
 import com.hisaabkitaab.app.ui.components.AnimatedCalendarSwitch
 import com.hisaabkitaab.app.ui.components.AnimatedThemeIcon
 import com.hisaabkitaab.app.ui.components.AnimatedThemeSwitch
@@ -137,7 +135,6 @@ fun DashboardScreen(
 
     val cachedGroups = remember { cacheStore.getGroups() }
     var groups by remember { mutableStateOf(cachedGroups ?: emptyList()) }
-    var balanceScope by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(cachedGroups == null) }
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -413,6 +410,7 @@ fun DashboardScreen(
                             avatarUrl = user.avatarUrl,
                             size = HisaabSizes.avatarLarge,
                             ringColor = Color(0xFFF6D277),
+                            photoFadeMs = SignInMotion.ExitMs,
                         )
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -890,13 +888,10 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(
-                            modifier = Modifier.weight(1f).clickable(enabled = totalOwed > 0, onClickLabel = "Explain balance") {
-                                balanceScope = "owed"
-                            },
+                            modifier = Modifier.weight(1f),
                             horizontalAlignment = Alignment.Start,
                         ) {
-                            if (totalOwed > 0) BalanceLabel("You are owed", Color.White)
-                            else Text("You are owed", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("You are owed", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(3.dp))
                             StyledAmountText(
                                 minor = totalOwed,
@@ -913,13 +908,10 @@ fun DashboardScreen(
                                 .background(Color.White.copy(alpha = 0.22f)),
                         )
                         Column(
-                            modifier = Modifier.weight(1f).clickable(enabled = totalOwe > 0, onClickLabel = "Explain balance") {
-                                balanceScope = "owe"
-                            },
+                            modifier = Modifier.weight(1f),
                             horizontalAlignment = Alignment.End,
                         ) {
-                            if (totalOwe > 0) BalanceLabel("You owe", Color.White)
-                            else Text("You owe", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("You owe", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(3.dp))
                             StyledAmountText(
                                 minor = totalOwe,
@@ -1079,25 +1071,12 @@ fun DashboardScreen(
                 GroupCard(
                     group = g,
                     coverUrl = api.resolveAssetUrl(g.coverUrl),
-                    onBalanceClick = { balanceScope = g.id },
                     onClick = { onOpenGroup(g.id, null, null, null) },
                 )
             }
         }
         }
     }
-    }
-
-    balanceScope?.let { selected ->
-        val target = when (selected) {
-            "owed", "owe" -> BalanceTarget.snapshot(groups, primaryCurrency, selected == "owed")
-            else -> groups.firstOrNull { it.id == selected }?.let {
-                BalanceTarget(it.currencyCode, mapOf(it.id to it.myNetBalance))
-            }
-        }
-        if (target != null && target.amounts.isNotEmpty()) {
-            BalanceDialog(target, api, cacheStore, onRefresh = { loadGroups() }, onDismiss = { balanceScope = null })
-        } else LaunchedEffect(selected) { balanceScope = null }
     }
 
     if (createDialogOpen) {
@@ -1765,7 +1744,6 @@ private fun StyledAmountText(
 private fun GroupCard(
     group: GroupSummaryDto,
     coverUrl: String?,
-    onBalanceClick: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1873,11 +1851,17 @@ private fun GroupCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Column(Modifier.weight(1f).then(
-                    if (settled) Modifier else Modifier.clickable(onClickLabel = "Explain balance", onClick = onBalanceClick)
-                )) {
-                    if (settled) Text("STATUS", color = hk.inkMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    else BalanceLabel(if (positive) "YOU ARE OWED" else "YOU OWE", hk.inkSecondary, compact = true)
+                Column {
+                    Text(
+                        text = when {
+                            settled -> "STATUS"
+                            positive -> "YOU ARE OWED"
+                            else -> "YOU OWE"
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = hk.inkMuted,
+                    )
                     if (settled) {
                         Text(
                             text = "All settled",

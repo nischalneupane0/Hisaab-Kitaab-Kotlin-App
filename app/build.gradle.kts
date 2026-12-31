@@ -22,8 +22,8 @@ android {
         applicationId = "com.hisaabkitaab.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.2.16"
+        versionCode = 30
+        versionName = "1.2.18"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

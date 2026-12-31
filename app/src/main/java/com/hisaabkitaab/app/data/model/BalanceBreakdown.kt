@@ -40,15 +40,8 @@ data class BalanceBreakdown(
     }
 }
 
-data class BalanceTarget(val currency: String, val amounts: Map<String, Long>) {
-    val total = amounts.values.sum()
-
-    companion object {
-        fun snapshot(groups: List<GroupSummaryDto>, currency: String, owedToMe: Boolean) = BalanceTarget(
-            currency,
-            groups.filter { group ->
-                group.currencyCode == currency && if (owedToMe) group.myNetBalance > 0 else group.myNetBalance < 0
-            }.associate { it.id to it.myNetBalance },
-        )
-    }
+data class BalanceTarget(val groupId: String, val memberId: String, val currency: String, val total: Long) {
+    fun matches(sheet: BalanceBreakdown): Boolean =
+        sheet.groupId == groupId && sheet.myMemberId == memberId && sheet.currencyCode == currency &&
+            sheet.balance == total && sheet.reconciles()
 }

@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,6 +43,7 @@ import com.hisaabkitaab.app.data.model.UserDto
 import com.hisaabkitaab.app.data.remote.ApiException
 import com.hisaabkitaab.app.push.HisaabPushManager
 import com.hisaabkitaab.app.ui.auth.AuthScreen
+import com.hisaabkitaab.app.ui.auth.SignInMotion
 import com.hisaabkitaab.app.ui.components.LocalToastController
 import com.hisaabkitaab.app.ui.components.ToastKind
 import com.hisaabkitaab.app.ui.components.TopToastController
@@ -55,6 +58,8 @@ import com.hisaabkitaab.app.ui.theme.HisaabKitaabTheme
 import com.hisaabkitaab.app.ui.theme.LocalCalendarSystem
 import com.hisaabkitaab.app.ui.theme.LocalIsOnline
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -174,7 +179,13 @@ class MainActivity : ComponentActivity() {
                     try {
                         val res = api.me()
                         currentUser = res.user
-                        sessionStore.saveCachedUser(res.user)
+                        if (navController.currentDestination?.route == "auth") {
+                            navController.navigate("dashboard") {
+                                popUpTo("auth") { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                        withContext(Dispatchers.IO) { sessionStore.saveCachedUser(res.user) }
                         unreadCount = res.unreadNotificationsCount
                         refreshNotifications()
                     } catch (e: ApiException) {
@@ -183,6 +194,9 @@ class MainActivity : ComponentActivity() {
                             currentUser = null
                             notifications = emptyList()
                             unreadCount = 0
+                            if (navController.currentDestination?.route != "auth") {
+                                navController.navigate("auth") { popUpTo(0) { inclusive = true } }
+                            }
                         }
                     } catch (_: Throwable) {
                         // Offline: keep cached user signed in
@@ -216,7 +230,8 @@ class MainActivity : ComponentActivity() {
                     controller.isAppearanceLightNavigationBars = !visualDark
                 }
 
-                val startDest = if (currentUser != null) "dashboard" else "auth"
+                // Changing the graph's start destination during login interrupts its enter transition.
+                val startDest = remember { if (currentUser != null) "dashboard" else "auth" }
 
                 Box(
                     modifier = Modifier
@@ -255,7 +270,14 @@ class MainActivity : ComponentActivity() {
                         ) + fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing))
                     },
                 ) {
-                    composable("auth") {
+                    composable(
+                        "auth",
+                        exitTransition = {
+                            if (targetState.destination.route == "dashboard") {
+                                fadeOut(tween(SignInMotion.ExitMs, easing = FastOutSlowInEasing))
+                            } else null
+                        },
+                    ) {
                         AuthScreen(
                             api = api,
                             isDark = isDark,
@@ -266,23 +288,41 @@ class MainActivity : ComponentActivity() {
                                 themeToggleTick++
                             },
                             onSignedIn = { user, token, claimedCount ->
-                                sessionStore.saveAccessToken(token)
-                                sessionStore.saveCachedUser(user)
+                                withContext(Dispatchers.IO) {
+                                    sessionStore.saveAccessToken(token)
+                                    sessionStore.saveCachedUser(user)
+                                }
                                 currentUser = user
-                                refreshNotifications()
-                                toastController.show(
-                                    title = "Welcome, ${user.name.substringBefore(" ")}!",
-                                    body = if (claimedCount > 0) "Linked $claimedCount invited group(s) automatically." else null,
-                                    kind = ToastKind.SUCCESS,
-                                )
                                 navController.navigate("dashboard") {
                                     popUpTo("auth") { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                                refreshNotifications()
+                                scope.launch {
+                                    delay(SignInMotion.EnterMs.toLong())
+                                    if (currentUser?.id == user.id && navController.currentDestination?.route == "dashboard") {
+                                        toastController.show(
+                                            title = "Welcome, ${user.name.substringBefore(" ")}!",
+                                            body = if (claimedCount > 0) "Linked $claimedCount invited group(s) automatically." else null,
+                                            kind = ToastKind.SUCCESS,
+                                        )
+                                    }
                                 }
                             },
                         )
                     }
 
-                    composable("dashboard") {
+                    composable(
+                        "dashboard",
+                        enterTransition = {
+                            if (initialState.destination.route == "auth") {
+                                fadeIn(tween(SignInMotion.EnterMs, easing = LinearOutSlowInEasing)) +
+                                    slideInVertically(tween(SignInMotion.EnterMs, easing = LinearOutSlowInEasing)) {
+                                        height -> height / 45
+                                    }
+                            } else null
+                        },
+                    ) {
                         val user = currentUser
                         if (user == null) {
                             LaunchedEffect(Unit) {

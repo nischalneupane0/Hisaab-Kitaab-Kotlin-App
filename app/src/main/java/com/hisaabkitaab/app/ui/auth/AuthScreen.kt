@@ -1,6 +1,6 @@
 package com.hisaabkitaab.app.ui.auth
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -49,22 +49,49 @@ import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import com.hisaabkitaab.app.ui.theme.LocalIsOnline
 import com.hisaabkitaab.app.ui.theme.PlusJakartaSansFamily
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
+
+internal object SignInMotion {
+    const val SwapMs = 150
+    const val ProgressDelayMs = 300L
+    const val EnterMs = 260
+    const val ExitMs = 180
+}
+
+private enum class SignInPhase { Ready, Choosing, Verifying, SignedIn }
 
 @Composable
 fun AuthScreen(
     api: ApiClient,
     isDark: Boolean,
     onToggleTheme: () -> Unit,
-    onSignedIn: (user: UserDto, token: String, claimedCount: Int) -> Unit,
+    onSignedIn: suspend (user: UserDto, token: String, claimedCount: Int) -> Unit,
 ) {
     val hk = LocalHisaabColors.current
     val isOnlineState = rememberUpdatedState(LocalIsOnline.current)
     val toast = LocalToastController.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var signingIn by remember { mutableStateOf(false) }
+    var phase by remember { mutableStateOf(SignInPhase.Ready) }
+    val signingIn = phase != SignInPhase.Ready
+    var showProgress by remember { mutableStateOf(false) }
+    var clientId by remember { mutableStateOf(BuildConfig.GOOGLE_WEB_CLIENT_ID) }
+    LaunchedEffect(api, isOnlineState.value) {
+        if (isOnlineState.value) {
+            runCatching { api.getAuthConfig().googleClientId }.getOrNull()
+                ?.takeIf { it.isNotBlank() }?.let { clientId = it }
+        }
+    }
+    LaunchedEffect(signingIn) {
+        showProgress = false
+        if (signingIn) {
+            delay(SignInMotion.ProgressDelayMs)
+            showProgress = true
+        }
+    }
 
     fun showOfflineSignInToast() {
         toast.show(
@@ -255,16 +282,15 @@ fun AuthScreen(
                                     showOfflineSignInToast()
                                     return@Button
                                 }
-                                signingIn = true
+                                phase = SignInPhase.Choosing
                                 scope.launch {
                                     try {
-                                        val config = runCatching { api.getAuthConfig() }.getOrNull()
-                                        val clientId = config?.googleClientId
-                                            ?: BuildConfig.GOOGLE_WEB_CLIENT_ID
                                         when (val res = GoogleSignInHelper.requestGoogleIdToken(context, clientId)) {
                                             is GoogleSignInResult.Success -> {
+                                                phase = SignInPhase.Verifying
                                                 val login = api.loginWithGoogle(idToken = res.idToken)
                                                 onSignedIn(login.user, login.accessToken, login.claimedGroupsCount)
+                                                phase = SignInPhase.SignedIn
                                             }
                                             GoogleSignInResult.Cancelled -> Unit
                                             is GoogleSignInResult.Error -> {
@@ -279,6 +305,8 @@ fun AuthScreen(
                                                 }
                                             }
                                         }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
                                     } catch (e: Exception) {
                                         if (!isOnlineState.value || isNetworkFailure(throwable = e)) {
                                             showOfflineSignInToast()
@@ -290,7 +318,7 @@ fun AuthScreen(
                                             )
                                         }
                                     } finally {
-                                        signingIn = false
+                                        if (phase != SignInPhase.SignedIn) phase = SignInPhase.Ready
                                     }
                                 }
                             },
@@ -299,7 +327,7 @@ fun AuthScreen(
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = hk.crimson,
                                 contentColor = Color.White,
-                                disabledContainerColor = hk.crimson.copy(alpha = 0.6f),
+                                disabledContainerColor = hk.crimson,
                                 disabledContentColor = Color.White,
                             ),
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
@@ -307,45 +335,47 @@ fun AuthScreen(
                                 .fillMaxWidth()
                                 .height(56.dp),
                         ) {
-                            if (signingIn) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("Signing in with Google...", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            } else {
-                                Surface(
-                                    color = Color.White,
-                                    shape = RoundedCornerShape(9.dp),
-                                    modifier = Modifier.size(30.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        GoogleGMark(modifier = Modifier.size(18.dp))
-                                    }
+                            Surface(
+                                color = Color.White, shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) { GoogleGMark(Modifier.size(18.dp)) }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Crossfade(
+                                targetState = if (showProgress) phase else SignInPhase.Ready,
+                                modifier = Modifier.weight(1f),
+                                animationSpec = tween(SignInMotion.SwapMs, easing = FastOutSlowInEasing),
+                                label = "Sign-in status",
+                            ) { state ->
+                                val label = when (state) {
+                                    SignInPhase.Ready -> "Continue with Google"
+                                    SignInPhase.Choosing -> "Choose an account"
+                                    SignInPhase.Verifying -> "Signing in…"
+                                    SignInPhase.SignedIn -> "Signed in"
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Text("Continue with Google", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Spacer(Modifier.width(8.dp))
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(HisaabSizes.iconButton),
-                                )
+                                Text(label, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Crossfade(
+                                targetState = signingIn && showProgress,
+                                animationSpec = tween(SignInMotion.SwapMs), label = "Sign-in progress",
+                                modifier = Modifier.size(HisaabSizes.iconButton),
+                            ) { busy ->
+                                if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+                                else Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
                             }
                         }
 
-                        Text(
-                            text = if (isOnlineState.value) {
-                                "Stays signed in on this device · Works across multiple devices"
-                            } else {
-                                "Offline mode · Reconnect to sign in"
-                            },
-                            fontSize = 11.sp,
-                            color = if (isOnlineState.value) hk.inkMuted else hk.crimsonText,
-                            textAlign = TextAlign.Center,
-                        )
+                        if (!isOnlineState.value) {
+                            Text(
+                                text = "Offline mode · Reconnect to sign in",
+                                fontSize = 11.sp,
+                                color = hk.crimsonText,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
             }

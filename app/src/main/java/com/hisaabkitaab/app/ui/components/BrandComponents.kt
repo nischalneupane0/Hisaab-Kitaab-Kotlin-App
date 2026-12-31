@@ -286,17 +286,18 @@ fun MemberAvatar(
     avatarUrl: String?,
     size: Dp = 36.dp,
     ringColor: Color? = null,
+    photoFadeMs: Int = 0,
 ) {
     val hk = LocalHisaabColors.current
     val ring = ringColor ?: hk.brass.copy(alpha = 0.55f)
     if (!avatarUrl.isNullOrBlank()) {
         val context = LocalContext.current
         val px = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(48) }
-        val request = remember(avatarUrl, px) {
+        val request = remember(avatarUrl, px, photoFadeMs) {
             ImageRequest.Builder(context)
                 .data(avatarUrl)
                 .size(px, px)
-                .crossfade(false)
+                .crossfade(photoFadeMs)
                 .memoryCacheKey("${avatarUrl}_$px")
                 .build()
         }
