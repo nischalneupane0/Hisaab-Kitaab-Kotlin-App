@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -137,9 +138,10 @@ fun DashboardScreen(
     }
 
     val cachedGroups = remember { cacheStore.getGroups() }
-    var groups by remember { mutableStateOf(cachedGroups ?: emptyList()) }
+    var groups by remember { mutableStateOf(LocalCacheStore.sortGroupsWithPins(cachedGroups ?: emptyList())) }
     var loading by remember { mutableStateOf(cachedGroups == null) }
     var refreshing by remember { mutableStateOf(false) }
+    var pinningGroupId by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var joinCodeInput by remember { mutableStateOf("") }
 
@@ -350,10 +352,11 @@ fun DashboardScreen(
             if (isPullRefresh) refreshing = true
             try {
                 val res = api.listGroups()
-                groups = res.groups
-                cacheStore.saveGroups(res.groups)
+                val sorted = LocalCacheStore.sortGroupsWithPins(res.groups)
+                groups = sorted
+                cacheStore.saveGroups(sorted)
                 // Quietly prefetch active groups & user's own payment QRs so they open cleanly offline
-                cacheStore.prefetchGroupBundles(api, res.groups.map { it.id })
+                cacheStore.prefetchGroupBundles(api, sorted.map { it.id })
                 cacheStore.prefetchMyPaymentQrs(api)
                 error = null
             } catch (e: Exception) {
@@ -363,6 +366,60 @@ fun DashboardScreen(
             } finally {
                 loading = false
                 refreshing = false
+            }
+        }
+    }
+
+    fun toggleGroupPin(group: GroupSummaryDto) {
+        if (!requireOnline("pin or unpin groups")) return
+        if (pinningGroupId == group.id) return
+
+        val nextPinned = !group.isPinned
+        val optimisticPinnedAt = if (nextPinned) java.time.Instant.now().toString() else null
+        val previousGroups = groups
+
+        pinningGroupId = group.id
+        groups = LocalCacheStore.sortGroupsWithPins(
+            groups.map { item ->
+                if (item.id == group.id) {
+                    item.copy(isPinned = nextPinned, pinnedAt = optimisticPinnedAt)
+                } else {
+                    item
+                }
+            }
+        )
+
+        scope.launch {
+            try {
+                val res = api.pinGroup(group.id, nextPinned)
+                groups = LocalCacheStore.sortGroupsWithPins(
+                    groups.map { item ->
+                        if (item.id == group.id) {
+                            item.copy(isPinned = res.isPinned, pinnedAt = res.pinnedAt)
+                        } else {
+                            item
+                        }
+                    }
+                )
+                cacheStore.patchGroupPin(group.id, res.isPinned, res.pinnedAt)
+                toast.show(
+                    title = if (res.isPinned) "Group pinned" else "Group unpinned",
+                    body = if (res.isPinned) {
+                        "\"${group.name}\" will stay at the top of your list."
+                    } else {
+                        "\"${group.name}\" moved back to regular order."
+                    },
+                    kind = ToastKind.SUCCESS,
+                )
+            } catch (e: Exception) {
+                groups = previousGroups
+                toast.show(
+                    title = "Could not update pin",
+                    body = e.message ?: "Please try again.",
+                    kind = ToastKind.ERROR,
+                )
+            } finally {
+                pinningGroupId = null
             }
         }
     }
@@ -390,7 +447,7 @@ fun DashboardScreen(
                 drawerContentColor = hk.inkPrimary,
                 modifier = Modifier.width(304.dp),
             ) {
-                // Profile header
+                // Profile header (tap to open Profile section)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -399,6 +456,10 @@ fun DashboardScreen(
                                 listOf(Color(0xFF981926), Color(0xFF6D101A), Color(0xFF3D070E))
                             )
                         )
+                        .clickable {
+                            scope.launch { drawerState.close() }
+                            onOpenMyPaymentQrs()
+                        }
                         .statusBarsPadding()
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -414,7 +475,7 @@ fun DashboardScreen(
                             ringColor = Color(0xFFF6D277),
                             photoFadeMs = SignInMotion.ExitMs,
                         )
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = user.name,
                                 color = Color.White,
@@ -430,6 +491,28 @@ fun DashboardScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val phone = user.phoneNumber?.takeIf { it.isNotBlank() }
+                            if (phone != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Phone,
+                                        contentDescription = null,
+                                        tint = Color(0xFFF6D277),
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = phone,
+                                        color = Color(0xFFF6D277),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -460,8 +543,19 @@ fun DashboardScreen(
                         ),
                     )
                     NavigationDrawerItem(
-                        icon = { Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
-                        label = { Text("My Payment QRs", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) },
+                        icon = { Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
+                        label = {
+                            Column {
+                                Text("Profile", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Photo, phone & Payment QRs",
+                                    fontSize = 11.sp,
+                                    color = hk.inkMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
                         selected = false,
                         onClick = {
                             scope.launch { drawerState.close() }
@@ -1073,7 +1167,10 @@ fun DashboardScreen(
                 GroupCard(
                     group = g,
                     coverUrl = api.resolveAssetUrl(g.coverUrl),
+                    isPinning = pinningGroupId == g.id,
+                    onTogglePin = { toggleGroupPin(g) },
                     onClick = { onOpenGroup(g.id, null, null, null) },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -1733,19 +1830,26 @@ private fun StyledAmountText(
 private fun GroupCard(
     group: GroupSummaryDto,
     coverUrl: String?,
+    isPinning: Boolean,
+    onTogglePin: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val hk = LocalHisaabColors.current
     val settled = group.myNetBalance == 0L
     val positive = group.myNetBalance > 0L
+    val pinned = group.isPinned
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(hk.card)
-            .border(1.dp, hk.border, RoundedCornerShape(20.dp))
+            .border(
+                width = if (pinned) 1.5.dp else 1.dp,
+                color = if (pinned) hk.brass else hk.border,
+                shape = RoundedCornerShape(20.dp),
+            )
             .clickable(onClick = onClick),
     ) {
         if (!coverUrl.isNullOrBlank()) {
@@ -1778,6 +1882,37 @@ private fun GroupCard(
                             )
                         )
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (pinned) Color(0xFFE8B546) else Color.Black.copy(alpha = 0.50f))
+                        .border(
+                            1.dp,
+                            if (pinned) Color(0xFFF6D277) else Color.White.copy(alpha = 0.25f),
+                            RoundedCornerShape(999.dp),
+                        )
+                        .clickable(enabled = !isPinning, onClick = onTogglePin)
+                        .padding(horizontal = if (pinned) 9.dp else 7.dp, vertical = 4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                        contentDescription = if (pinned) "Unpin group" else "Pin group",
+                        tint = if (pinned) Color(0xFF210C05) else Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    if (pinned) {
+                        Text(
+                            text = "Pinned",
+                            color = Color(0xFF210C05),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                }
                 Text(
                     text = group.currencyCode,
                     color = Color.White,
@@ -1800,14 +1935,44 @@ private fun GroupCard(
                 verticalAlignment = Alignment.Top,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        text = group.name,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 16.sp,
-                        color = hk.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = group.name,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp,
+                            color = hk.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (pinned && coverUrl.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(hk.brassSoft)
+                                    .border(1.dp, hk.brass.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = null,
+                                    tint = hk.brassText,
+                                    modifier = Modifier.size(10.dp),
+                                )
+                                Text(
+                                    text = "Pinned",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = hk.brassText,
+                                )
+                            }
+                        }
+                    }
                     if (group.description.isNotBlank()) {
                         Text(
                             text = group.description,
@@ -1819,17 +1984,42 @@ private fun GroupCard(
                     }
                 }
                 if (coverUrl.isNullOrBlank()) {
-                    Text(
-                        text = group.currencyCode,
-                        color = hk.crimsonText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(hk.cardAlt)
-                            .border(1.dp, hk.border, RoundedCornerShape(999.dp))
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (pinned) hk.brassSoft else hk.cardAlt)
+                                .border(
+                                    1.dp,
+                                    if (pinned) hk.brass.copy(alpha = 0.7f) else hk.border,
+                                    RoundedCornerShape(9.dp),
+                                )
+                                .clickable(enabled = !isPinning, onClick = onTogglePin),
+                        ) {
+                            Icon(
+                                imageVector = if (pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = if (pinned) "Unpin group" else "Pin group",
+                                tint = if (pinned) hk.brassText else hk.inkMuted,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                        Text(
+                            text = group.currencyCode,
+                            color = hk.crimsonText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(hk.cardAlt)
+                                .border(1.dp, hk.border, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
 

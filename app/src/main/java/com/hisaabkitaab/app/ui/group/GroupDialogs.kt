@@ -1708,7 +1708,14 @@ fun SettleUpDialog(
                                             .clickable { paymentMethod = opt.id }
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                     ) {
-                                        PaymentMethodLogo(method = opt.id, size = HisaabSizes.paymentLogoCard)
+                                        val receiverBankName = remember(receiverQrs) {
+                                            receiverQrs.firstOrNull { it.method.equals("BANK", ignoreCase = true) }?.bankName
+                                        }
+                                        PaymentMethodLogo(
+                                            method = opt.id,
+                                            bankName = if (opt.id == "BANK") receiverBankName else null,
+                                            size = HisaabSizes.paymentLogoCard,
+                                        )
                                         Text(
                                             text = opt.label,
                                             fontWeight = FontWeight.Bold,
@@ -1771,15 +1778,36 @@ fun SettleUpDialog(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 modifier = Modifier.weight(1f),
                                             ) {
-                                                PaymentMethodLogo(method = paymentMethod, size = 20.dp)
-                                                Text(
-                                                    text = "Pay ${toMember.displayName} via $selectedMethodLabel",
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = hk.inkPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                                val activeBankName = remember(receiverQrs, paymentMethod) {
+                                                    if (paymentMethod.equals("BANK", ignoreCase = true)) {
+                                                        receiverQrs.firstOrNull { it.method.equals("BANK", ignoreCase = true) }?.bankName
+                                                    } else null
+                                                }
+                                                PaymentMethodLogo(
+                                                    method = paymentMethod,
+                                                    bankName = activeBankName,
+                                                    size = 20.dp,
                                                 )
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Pay ${toMember.displayName} via $selectedMethodLabel",
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = hk.inkPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    if (!activeBankName.isNullOrBlank()) {
+                                                        Text(
+                                                            text = activeBankName,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = hk.settledText,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
                                             }
                                             Text(
                                                 text = "Tap to zoom",
@@ -1890,8 +1918,17 @@ fun SettleUpDialog(
                                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                                     ) {
-                                                        PaymentMethodLogo(method = methodId, size = 18.dp)
-                                                        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkPrimary)
+                                                        PaymentMethodLogo(
+                                                            method = methodId,
+                                                            bankName = qr.bankName,
+                                                            size = 18.dp,
+                                                        )
+                                                        Text(
+                                                            text = if (methodId == "BANK" && !qr.bankName.isNullOrBlank()) qr.bankName else label,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = hk.inkPrimary,
+                                                        )
                                                     }
                                                 }
                                             }
@@ -2139,7 +2176,16 @@ fun SettleUpDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        PaymentMethodLogo(method = paymentMethod, size = 24.dp)
+                        val fullPreviewBankName = remember(receiverQrs, paymentMethod) {
+                            if (paymentMethod.equals("BANK", ignoreCase = true)) {
+                                receiverQrs.firstOrNull { it.method.equals("BANK", ignoreCase = true) }?.bankName
+                            } else null
+                        }
+                        PaymentMethodLogo(
+                            method = paymentMethod,
+                            bankName = fullPreviewBankName,
+                            size = 24.dp,
+                        )
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = "${toMember.displayName}'s $selectedMethodLabel QR",
@@ -2150,9 +2196,12 @@ fun SettleUpDialog(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "Scan or save to Gallery to pay",
+                                text = fullPreviewBankName?.takeIf { it.isNotBlank() }
+                                    ?: "Scan or save to Gallery to pay",
                                 fontSize = 11.5.sp,
-                                color = hk.inkSecondary,
+                                color = if (!fullPreviewBankName.isNullOrBlank()) hk.settledText else hk.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }

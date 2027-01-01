@@ -24,6 +24,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -198,6 +199,36 @@ class ApiClient(
         execute("GET", "/auth/me", MeResponse.serializer())
 
     @Serializable
+    private data class UpdateProfileReq(val phoneNumber: String? = null)
+
+    suspend fun updateProfile(phoneNumber: String?): UpdateProfileResponse =
+        execute(
+            "PATCH",
+            "/auth/me",
+            UpdateProfileResponse.serializer(),
+            jsonBody(UpdateProfileReq(phoneNumber = phoneNumber)),
+        )
+
+    suspend fun uploadMyAvatar(
+        bytes: ByteArray,
+        contentType: String = "image/webp",
+    ): AvatarUploadResponse =
+        execute(
+            "PUT",
+            "/auth/me/avatar",
+            AvatarUploadResponse.serializer(),
+            bytes.toRequestBody(contentType.toMediaType()),
+        )
+
+    suspend fun deleteMyAvatar() {
+        execute(
+            "DELETE",
+            "/auth/me/avatar",
+            MapSerializer(String.serializer(), JsonElement.serializer()),
+        )
+    }
+
+    @Serializable
     private data class WsTicketReq(val groupId: String)
 
     suspend fun getWsTicket(groupId: String): WsTicketResponse =
@@ -255,6 +286,17 @@ class ApiClient(
         )
     }
 
+    @Serializable
+    private data class PinGroupReq(val pinned: Boolean)
+
+    suspend fun pinGroup(groupId: String, pinned: Boolean): PinGroupResponse =
+        execute(
+            "PATCH",
+            "/groups/$groupId/pin",
+            PinGroupResponse.serializer(),
+            jsonBody(PinGroupReq(pinned = pinned)),
+        )
+
     suspend fun uploadGroupCover(groupId: String, bytes: ByteArray, contentType: String = "image/jpeg"): CoverUploadResponse =
         execute(
             "PUT",
@@ -280,12 +322,33 @@ class ApiClient(
         method: String,
         bytes: ByteArray,
         contentType: String = "image/webp",
-    ): UploadPaymentQrResponse =
-        execute(
+        bankName: String? = null,
+        includeBankName: Boolean = false,
+    ): UploadPaymentQrResponse {
+        val cleanMethod = method.trim().uppercase()
+        val query = if (cleanMethod == "BANK" && includeBankName) {
+            val encoded = URLEncoder.encode(bankName.orEmpty(), "UTF-8")
+            "?bankName=$encoded"
+        } else {
+            ""
+        }
+        return execute(
             "PUT",
-            "/payment-qrs/me/${method.trim().uppercase()}",
+            "/payment-qrs/me/$cleanMethod$query",
             UploadPaymentQrResponse.serializer(),
             bytes.toRequestBody(contentType.toMediaType()),
+        )
+    }
+
+    @Serializable
+    private data class UpdateBankQrMetaReq(val bankName: String? = null)
+
+    suspend fun updateMyBankQrMeta(bankName: String?): UploadPaymentQrResponse =
+        execute(
+            "PATCH",
+            "/payment-qrs/me/BANK",
+            UploadPaymentQrResponse.serializer(),
+            jsonBody(UpdateBankQrMetaReq(bankName = bankName)),
         )
 
     suspend fun deleteMyPaymentQr(method: String) {

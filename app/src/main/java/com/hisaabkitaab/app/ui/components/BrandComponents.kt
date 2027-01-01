@@ -83,7 +83,9 @@ import kotlin.math.sin
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.hisaabkitaab.app.BuildConfig
 import com.hisaabkitaab.app.R
+import com.hisaabkitaab.app.core.banks.NepalBanks
 import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
@@ -194,12 +196,14 @@ fun formatPaymentMethodLabel(method: String): String = when (method.uppercase())
 }
 
 /**
- * Crisp brand icons matching the official eSewa, Khalti by IME, Bank, and Cash payment options.
+ * Crisp brand icons matching the official eSewa, Khalti by IME, Bank (or selected Nepal bank),
+ * and Cash payment options.
  */
 @Composable
 fun PaymentMethodLogo(
     method: String,
     size: Dp = 22.dp,
+    bankName: String? = null,
     modifier: Modifier = Modifier,
 ) {
     when (method.uppercase()) {
@@ -217,29 +221,41 @@ fun PaymentMethodLogo(
             modifier = modifier.size(size),
         )
 
-        "BANK" -> Canvas(modifier = modifier.size(size)) {
-            val w = this.size.width
-            val h = this.size.height
-            drawRoundRect(
-                color = Color(0xFF1E3A8A),
-                cornerRadius = CornerRadius(w * 0.20f, h * 0.20f),
-            )
-            val roof = Path().apply {
-                moveTo(w * 0.50f, h * 0.19f)
-                lineTo(w * 0.18f, h * 0.37f)
-                lineTo(w * 0.82f, h * 0.37f)
-                close()
+        "BANK" -> {
+            val bankLogoRes = remember(bankName) { NepalBanks.logoResForBank(bankName) }
+            if (bankLogoRes != null) {
+                Image(
+                    painter = painterResource(id = bankLogoRes),
+                    contentDescription = bankName ?: "Bank",
+                    contentScale = ContentScale.Fit,
+                    modifier = modifier.size(size),
+                )
+            } else {
+                Canvas(modifier = modifier.size(size)) {
+                    val w = this.size.width
+                    val h = this.size.height
+                    drawRoundRect(
+                        color = Color(0xFF1E3A8A),
+                        cornerRadius = CornerRadius(w * 0.20f, h * 0.20f),
+                    )
+                    val roof = Path().apply {
+                        moveTo(w * 0.50f, h * 0.19f)
+                        lineTo(w * 0.18f, h * 0.37f)
+                        lineTo(w * 0.82f, h * 0.37f)
+                        close()
+                    }
+                    drawPath(roof, color = Color(0xFFF6D277))
+                    drawRect(Color.White, Offset(w * 0.26f, h * 0.44f), Size(w * 0.09f, h * 0.25f))
+                    drawRect(Color.White, Offset(w * 0.455f, h * 0.44f), Size(w * 0.09f, h * 0.25f))
+                    drawRect(Color.White, Offset(w * 0.65f, h * 0.44f), Size(w * 0.09f, h * 0.25f))
+                    drawRoundRect(
+                        color = Color(0xFFF6D277),
+                        topLeft = Offset(w * 0.18f, h * 0.73f),
+                        size = Size(w * 0.64f, h * 0.08f),
+                        cornerRadius = CornerRadius(w * 0.04f, h * 0.04f),
+                    )
+                }
             }
-            drawPath(roof, color = Color(0xFFF6D277))
-            drawRect(Color.White, Offset(w * 0.26f, h * 0.44f), Size(w * 0.09f, h * 0.25f))
-            drawRect(Color.White, Offset(w * 0.455f, h * 0.44f), Size(w * 0.09f, h * 0.25f))
-            drawRect(Color.White, Offset(w * 0.65f, h * 0.44f), Size(w * 0.09f, h * 0.25f))
-            drawRoundRect(
-                color = Color(0xFFF6D277),
-                topLeft = Offset(w * 0.18f, h * 0.73f),
-                size = Size(w * 0.64f, h * 0.08f),
-                cornerRadius = CornerRadius(w * 0.04f, h * 0.04f),
-            )
         }
 
         else -> Canvas(modifier = modifier.size(size)) {
@@ -293,15 +309,28 @@ fun MemberAvatar(
 ) {
     val hk = LocalHisaabColors.current
     val ring = ringColor ?: hk.brass.copy(alpha = 0.55f)
-    if (!avatarUrl.isNullOrBlank()) {
+    val resolvedAvatarUrl = remember(avatarUrl) {
+        val raw = avatarUrl?.trim().orEmpty()
+        when {
+            raw.isEmpty() -> null
+            raw.startsWith("https://", ignoreCase = true) -> raw
+            raw.startsWith("http://", ignoreCase = true) -> "https://" + raw.substring(7)
+            else -> {
+                val base = BuildConfig.API_BASE_URL.trimEnd('/')
+                val clean = if (raw.startsWith("/")) raw else "/$raw"
+                "$base$clean"
+            }
+        }
+    }
+    if (!resolvedAvatarUrl.isNullOrBlank()) {
         val context = LocalContext.current
         val px = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(48) }
-        val request = remember(avatarUrl, px, photoFadeMs) {
+        val request = remember(resolvedAvatarUrl, px, photoFadeMs) {
             ImageRequest.Builder(context)
-                .data(avatarUrl)
+                .data(resolvedAvatarUrl)
                 .size(px, px)
                 .crossfade(photoFadeMs)
-                .memoryCacheKey("${avatarUrl}_$px")
+                .memoryCacheKey("${resolvedAvatarUrl}_$px")
                 .build()
         }
         AsyncImage(

@@ -534,6 +534,12 @@ class MainActivity : ComponentActivity() {
                                 api = api,
                                 cacheStore = cacheStore,
                                 user = user,
+                                onUserUpdated = { updated ->
+                                    currentUser = updated
+                                    scope.launch(Dispatchers.IO) {
+                                        sessionStore.saveCachedUser(updated)
+                                    }
+                                },
                                 onBack = { navController.popBackStack() },
                             )
                         }

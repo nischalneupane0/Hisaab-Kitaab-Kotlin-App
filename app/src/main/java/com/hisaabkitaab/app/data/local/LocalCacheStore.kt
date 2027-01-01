@@ -94,20 +94,29 @@ class LocalCacheStore(context: Context) {
         val parsed = runCatching {
             json.decodeFromString(ListSerializer(GroupSummaryDto.serializer()), raw)
         }.getOrNull()
-        if (parsed != null) memoryGroups = parsed
-        return parsed
+        if (parsed != null) memoryGroups = sortGroupsWithPins(parsed)
+        return memoryGroups
     }
 
     fun saveGroups(groups: List<GroupSummaryDto>) {
-        memoryGroups = groups
+        val sorted = sortGroupsWithPins(groups)
+        memoryGroups = sorted
         // Offload JSON serialization, encryption & disk write off the Main UI thread
         ioScope.launch {
             val encoded = runCatching {
-                json.encodeToString(ListSerializer(GroupSummaryDto.serializer()), groups)
+                json.encodeToString(ListSerializer(GroupSummaryDto.serializer()), sorted)
             }.getOrNull() ?: return@launch
             val encrypted = AppCrypto.encryptString(encoded) ?: return@launch
             prefs.edit().putString(KEY_GROUPS, encrypted).apply()
         }
+    }
+
+    fun patchGroupPin(groupId: String, isPinned: Boolean, pinnedAt: String?) {
+        val current = getGroups() ?: return
+        val updated = current.map { group ->
+            if (group.id == groupId) group.copy(isPinned = isPinned, pinnedAt = pinnedAt) else group
+        }
+        saveGroups(updated)
     }
 
     fun getGroupBundle(groupId: String): CachedGroupBundle? {
@@ -366,5 +375,12 @@ class LocalCacheStore(context: Context) {
         private const val KEY_GROUP_PREFIX = "group_bundle_"
         private const val KEY_MEMBER_QR_PREFIX = "member_qrs_"
         private const val KEY_QR_VER_PREFIX = "qr_img_ver_"
+
+        fun sortGroupsWithPins(groups: List<GroupSummaryDto>): List<GroupSummaryDto> =
+            groups.sortedWith(
+                compareByDescending<GroupSummaryDto> { it.isPinned }
+                    .thenByDescending { if (it.isPinned) it.pinnedAt.orEmpty() else "" }
+                    .thenByDescending { it.createdAt }
+            )
     }
 }

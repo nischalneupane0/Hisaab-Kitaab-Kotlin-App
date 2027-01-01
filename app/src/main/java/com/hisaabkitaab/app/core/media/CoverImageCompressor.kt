@@ -94,6 +94,11 @@ object CoverImageCompressor {
     const val PROOF_SOFT_TARGET_BYTES = 130 * 1024 // Crisp readable transaction screenshot (~50-130 KB)
     const val PROOF_HARD_MAX_BYTES = 240 * 1024    // Well below the 280 KB API ceiling
 
+    const val AVATAR_PRIMARY_SIZE = 512
+    const val AVATAR_FALLBACK_SIZE = 384
+    const val AVATAR_SOFT_TARGET_BYTES = 55 * 1024 // Crisp compressed profile photo (~18-55 KB)
+    const val AVATAR_HARD_MAX_BYTES = 100 * 1024   // Well below the 140 KB API ceiling
+
     private const val PRIMARY_MAX_QUALITY = 84
     private const val PRIMARY_MIN_QUALITY = 62
     private const val FALLBACK_MAX_QUALITY = 80
@@ -241,6 +246,62 @@ object CoverImageCompressor {
                 )
             } finally {
                 fallbackQr.recycle()
+            }
+
+            fallbackResult ?: primaryResult
+        }.getOrNull()
+    }
+
+    /**
+     * Crops a user-framed 1:1 square profile photo from [source] and compresses it on
+     * [Dispatchers.IO] into a crisp WebP avatar (512x512 primary, <= 55 KB soft target).
+     */
+    suspend fun cropAndCompressAvatarFromTransform(
+        source: Bitmap,
+        totalScale: Float,
+        cropSizePx: Float,
+        offsetX: Float,
+        offsetY: Float,
+    ): CompressedCoverImage? = withContext(Dispatchers.IO) {
+        runCatching {
+            if (source.isRecycled || totalScale <= 0f) return@runCatching null
+            val bounds = computeCropPixelBounds(
+                bitmapWidth = source.width,
+                bitmapHeight = source.height,
+                totalScale = totalScale,
+                cropWidthPx = cropSizePx,
+                cropHeightPx = cropSizePx,
+                offsetX = offsetX,
+                offsetY = offsetY,
+            ) ?: return@runCatching null
+            val srcRect = Rect(bounds[0], bounds[1], bounds[2], bounds[3])
+
+            val primaryAvatar = renderQrCroppedBitmap(source, srcRect, AVATAR_PRIMARY_SIZE)
+            val primaryResult = try {
+                compressBitmapAdaptive(
+                    bitmap = primaryAvatar,
+                    minQuality = 58,
+                    maxQuality = 86,
+                    softTargetBytes = AVATAR_SOFT_TARGET_BYTES,
+                )
+            } finally {
+                primaryAvatar.recycle()
+            }
+
+            if (primaryResult != null && primaryResult.sizeBytes <= AVATAR_HARD_MAX_BYTES) {
+                return@runCatching primaryResult
+            }
+
+            val fallbackAvatar = renderQrCroppedBitmap(source, srcRect, AVATAR_FALLBACK_SIZE)
+            val fallbackResult = try {
+                compressBitmapAdaptive(
+                    bitmap = fallbackAvatar,
+                    minQuality = 54,
+                    maxQuality = 80,
+                    softTargetBytes = AVATAR_SOFT_TARGET_BYTES,
+                )
+            } finally {
+                fallbackAvatar.recycle()
             }
 
             fallbackResult ?: primaryResult

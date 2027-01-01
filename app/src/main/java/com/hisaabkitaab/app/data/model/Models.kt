@@ -29,7 +29,19 @@ data class UserDto(
     val email: String,
     val name: String,
     val avatarUrl: String? = null,
+    val phoneNumber: String? = null,
     val createdAt: String = "",
+)
+
+@Serializable
+data class UpdateProfileResponse(
+    val user: UserDto,
+)
+
+@Serializable
+data class AvatarUploadResponse(
+    val avatarUrl: String,
+    val sizeBytes: Int = 0,
 )
 
 @Serializable
@@ -65,7 +77,16 @@ data class GroupSummaryDto(
     val myMemberId: String = "",
     val myNetBalance: Long = 0L,
     val pendingSettlementsCount: Int = 0,
+    val isPinned: Boolean = false,
+    val pinnedAt: String? = null,
     val createdAt: String = "",
+)
+
+@Serializable
+data class PinGroupResponse(
+    val groupId: String,
+    val isPinned: Boolean = false,
+    val pinnedAt: String? = null,
 )
 
 @Serializable
@@ -260,6 +281,7 @@ data class ProofUploadResponse(
 @Serializable
 data class PaymentQrDto(
     val method: String,
+    val bankName: String? = null,
     val qrUrl: String,
     val sizeBytes: Int = 0,
     val updatedAt: String = "",
