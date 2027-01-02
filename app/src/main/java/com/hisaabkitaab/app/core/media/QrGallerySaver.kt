@@ -1,28 +1,43 @@
 package com.hisaabkitaab.app.core.media
 
+import android.Manifest
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.hisaabkitaab.app.R
 import com.hisaabkitaab.app.core.security.SecurityValidators
+import com.hisaabkitaab.app.push.HisaabPushManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * Downloads a signed payment QR image and saves it directly into the device Gallery
- * (`Pictures/Hisaab Kitaab/`) as a crisp white-backed PNG so eSewa, Khalti by IME,
- * and Nepali banking apps can immediately pick and scan it from Gallery.
+ * Downloads a signed payment QR image, saves it into the device Gallery
+ * (`Pictures/Hisaab Kitaab/`) as a crisp white-backed PNG, and posts a system
+ * notification that opens the saved image directly in the device's image viewer.
  */
 object QrGallerySaver {
     private const val MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
@@ -77,6 +92,8 @@ object QrGallerySaver {
             val safeMethod = methodLabel.trim().replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "QR" }
             val fileName = "HisaabKitaab_${safeName}_${safeMethod}_QR_${System.currentTimeMillis() % 10000}.png"
 
+            var savedUri: Uri? = null
+            var previewBitmap: Bitmap? = null
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
@@ -99,6 +116,7 @@ object QrGallerySaver {
                         values.clear()
                         values.put(MediaStore.Images.Media.IS_PENDING, 0)
                         resolver.update(uri, values, null, null)
+                        savedUri = uri
                     } catch (e: Exception) {
                         resolver.delete(uri, null, null)
                         throw e
@@ -115,18 +133,123 @@ object QrGallerySaver {
                             throw IOException("Failed to save QR image.")
                         }
                     }
-                    MediaScannerConnection.scanFile(
-                        context,
-                        arrayOf(outFile.absolutePath),
-                        arrayOf("image/png"),
-                        null,
-                    )
+                    savedUri = scanSavedImageUri(context, outFile)
+                        ?: runCatching {
+                            FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                outFile,
+                            )
+                        }.getOrNull()
                 }
+
+                previewBitmap = createNotificationPreview(pngBitmap)
             } finally {
                 pngBitmap.recycle()
             }
 
+            try {
+                if (savedUri != null) {
+                    postDownloadNotification(
+                        context = context,
+                        savedUri = savedUri,
+                        displayName = displayName,
+                        methodLabel = methodLabel,
+                        previewBitmap = previewBitmap,
+                    )
+                }
+            } finally {
+                previewBitmap?.recycle()
+            }
+
             fileName
+        }
+    }
+
+    private suspend fun scanSavedImageUri(context: Context, file: File): Uri? =
+        suspendCancellableCoroutine { cont ->
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(file.absolutePath),
+                arrayOf("image/png"),
+            ) { _, uri ->
+                if (cont.isActive) cont.resume(uri)
+            }
+        }
+
+    private fun createNotificationPreview(source: Bitmap): Bitmap? = runCatching {
+        val maxDim = 512
+        val largest = max(source.width, source.height)
+        if (largest <= maxDim) {
+            source.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            val ratio = maxDim.toFloat() / largest.toFloat()
+            Bitmap.createScaledBitmap(
+                source,
+                (source.width * ratio).roundToInt().coerceAtLeast(1),
+                (source.height * ratio).roundToInt().coerceAtLeast(1),
+                true,
+            )
+        }
+    }.getOrNull()
+
+    private fun postDownloadNotification(
+        context: Context,
+        savedUri: Uri,
+        displayName: String,
+        methodLabel: String,
+        previewBitmap: Bitmap?,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        HisaabPushManager.ensureNotificationChannels(context)
+
+        val notifId = ("qr_download_${savedUri}_${System.currentTimeMillis()}").hashCode()
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(savedUri, "image/png")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            viewIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val cleanName = displayName.trim().ifBlank { "Payment" }
+        val cleanMethod = methodLabel.trim().ifBlank { "QR" }
+        val title = "$cleanName's $cleanMethod QR downloaded"
+        val body = "Tap to open in Gallery"
+
+        val builder = NotificationCompat.Builder(context, HisaabPushManager.CHANNEL_DOWNLOADS)
+            .setSmallIcon(R.drawable.ic_stat_hisaab)
+            .setColor(Color.parseColor("#A61C2B"))
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+
+        if (previewBitmap != null) {
+            builder
+                .setLargeIcon(previewBitmap)
+                .setStyle(
+                    NotificationCompat.BigPictureStyle()
+                        .bigPicture(previewBitmap)
+                        .bigLargeIcon(null as Bitmap?),
+                )
+        }
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
         }
     }
 }

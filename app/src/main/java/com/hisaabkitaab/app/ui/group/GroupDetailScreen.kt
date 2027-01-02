@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -93,6 +94,15 @@ import java.time.ZoneOffset
 
 private enum class GroupTab { EXPENSES, MEMBERS, SETTLEMENTS, ACTIVITY }
 private enum class TxDateFilterMode { ALL, TODAY, DAYS_7, CUSTOM_RANGE }
+
+private enum class ExpenseSortMode(val label: String) {
+    LATEST("Latest first"),
+    OLDEST("Oldest first"),
+    AMOUNT_DESC("Amount: High → Low"),
+    AMOUNT_ASC("Amount: Low → High"),
+    TITLE_ASC("Name: A → Z"),
+    TITLE_DESC("Name: Z → A"),
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -171,6 +181,8 @@ fun GroupDetailScreen(
     var preferredCollectorId by remember { mutableStateOf<String?>(null) }
 
     var dateFilterMode by remember(groupId) { mutableStateOf(TxDateFilterMode.ALL) }
+    var expenseSortMode by remember(groupId) { mutableStateOf(ExpenseSortMode.LATEST) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
     var filterRangeStart by remember(groupId) { mutableStateOf<LocalDate?>(null) }
     var filterRangeEnd by remember(groupId) { mutableStateOf<LocalDate?>(null) }
     var filterDatePickerOpen by remember { mutableStateOf(false) }
@@ -187,6 +199,7 @@ fun GroupDetailScreen(
     var inviteDialogOpen by remember { mutableStateOf(false) }
     var receiptSettlement by remember { mutableStateOf<SettlementDto?>(null) }
     var viewingProofId by remember(groupId) { mutableStateOf<String?>(null) }
+    var viewingMemberProfile by remember(groupId) { mutableStateOf<GroupMemberDto?>(null) }
     var initialReceiptHandled by remember(groupId, initialReceiptId, focusNonce) { mutableStateOf(false) }
     var initialExpenseHandled by remember(groupId, initialExpenseId, focusNonce) { mutableStateOf(false) }
     var initialScrollHandled by remember(groupId, initialTab, focusNonce) { mutableStateOf(false) }
@@ -564,7 +577,7 @@ fun GroupDetailScreen(
             expenses.map { exp ->
                 val cat = getExpenseCategoryUi(exp.category)
                 val formattedDate = NepaliDateConverter.formatDate(exp.expenseDate, calendarSystem)
-                val loggedDate = NepaliDateConverter.formatDate(exp.createdAt, calendarSystem)
+                val loggedDateTime = NepaliDateConverter.formatDateTime(exp.createdAt, calendarSystem)
                 val firstPayer = exp.payers.firstOrNull()
                 val firstPayerMember = firstPayer?.let { memberMap[it.memberId] }
                 val primaryPayerName = buildString {
@@ -574,10 +587,10 @@ fun GroupDetailScreen(
                 val extraPayersCount = (exp.payers.size - 1).coerceAtLeast(0)
                 val primaryPayerAmount = firstPayer?.let { CurrencyFormatter.format(it.amountPaid, currency) } ?: ""
                 val splitTypeLabel = when (exp.splitType.uppercase()) {
-                    "EQUAL" -> "Equal split"
-                    "EXACT" -> "Exact amounts"
-                    "PERCENT" -> "By %"
-                    "SHARES" -> "By shares"
+                    "EQUAL" -> "Equal"
+                    "EXACT" -> "Exact"
+                    "PERCENT" -> "Percent"
+                    "SHARES" -> "Shares"
                     else -> exp.splitType
                 }
                 val maxShown = 3
@@ -601,7 +614,7 @@ fun GroupDetailScreen(
                     category = cat,
                     formattedTotal = CurrencyFormatter.format(exp.totalAmount, currency),
                     formattedDate = formattedDate,
-                    loggedDate = if (formattedDate != loggedDate) loggedDate else null,
+                    loggedDateTime = loggedDateTime,
                     primaryPayerName = primaryPayerName,
                     primaryPayerAvatarUrl = firstPayerMember?.avatarUrl,
                     primaryPayerAmount = primaryPayerAmount,
@@ -630,9 +643,38 @@ fun GroupDetailScreen(
             }
         }
 
-        val filteredExpenseCards = remember(expenseCards, dateFilterMode, filterRangeStart, filterRangeEnd, todayDate) {
-            if (dateFilterMode == TxDateFilterMode.ALL) expenseCards
-            else expenseCards.filter { matchesDateFilter(it.localDate) }
+        val filteredExpenseCards = remember(expenseCards, dateFilterMode, expenseSortMode, filterRangeStart, filterRangeEnd, todayDate) {
+            val base = if (dateFilterMode == TxDateFilterMode.ALL) {
+                expenseCards
+            } else {
+                expenseCards.filter { matchesDateFilter(it.localDate) }
+            }
+            when (expenseSortMode) {
+                ExpenseSortMode.LATEST -> base.sortedWith(
+                    compareByDescending<ExpenseCardUi> { it.expense.expenseDate }
+                        .thenByDescending { it.expense.createdAt }
+                )
+                ExpenseSortMode.OLDEST -> base.sortedWith(
+                    compareBy<ExpenseCardUi> { it.expense.expenseDate }
+                        .thenBy { it.expense.createdAt }
+                )
+                ExpenseSortMode.AMOUNT_DESC -> base.sortedWith(
+                    compareByDescending<ExpenseCardUi> { it.expense.totalAmount }
+                        .thenByDescending { it.expense.createdAt }
+                )
+                ExpenseSortMode.AMOUNT_ASC -> base.sortedWith(
+                    compareBy<ExpenseCardUi> { it.expense.totalAmount }
+                        .thenByDescending { it.expense.createdAt }
+                )
+                ExpenseSortMode.TITLE_ASC -> base.sortedWith(
+                    compareBy<ExpenseCardUi> { it.expense.title.lowercase() }
+                        .thenByDescending { it.expense.createdAt }
+                )
+                ExpenseSortMode.TITLE_DESC -> base.sortedWith(
+                    compareByDescending<ExpenseCardUi> { it.expense.title.lowercase() }
+                        .thenByDescending { it.expense.createdAt }
+                )
+            }
         }
         val filteredSettlements = remember(settlements, dateFilterMode, filterRangeStart, filterRangeEnd, todayDate) {
             if (dateFilterMode == TxDateFilterMode.ALL) settlements
@@ -1468,7 +1510,7 @@ fun GroupDetailScreen(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(tabBg)
                                 .clickable { selectedTab = tab }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
                         ) {
                             Text(
                                 text = label,
@@ -1522,7 +1564,7 @@ fun GroupDetailScreen(
                                             filterRangeStart = null
                                             filterRangeEnd = null
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
                                 ) {
                                     Text(
                                         text = label,
@@ -1566,6 +1608,93 @@ fun GroupDetailScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            }
+                        }
+
+                        if (selectedTab == GroupTab.EXPENSES) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${filteredExpenseCards.size} ${if (filteredExpenseCards.size == 1) "expense" else "expenses"}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = hk.inkMuted,
+                                )
+                                Box {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(hk.cardAlt)
+                                            .border(1.dp, hk.border.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+                                            .clickable { sortMenuOpen = true }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                            contentDescription = "Sort expenses",
+                                            tint = hk.crimsonText,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = expenseSortMode.label,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = hk.inkPrimary,
+                                            maxLines = 1,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = hk.inkSecondary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = sortMenuOpen,
+                                        onDismissRequest = { sortMenuOpen = false },
+                                        containerColor = hk.card,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, hk.border),
+                                        shadowElevation = 8.dp,
+                                    ) {
+                                        ExpenseSortMode.entries.forEach { mode ->
+                                            val picked = expenseSortMode == mode
+                                            DropdownMenuItem(
+                                                modifier = Modifier.background(
+                                                    if (picked) hk.crimsonSoft.copy(alpha = 0.55f) else Color.Transparent
+                                                ),
+                                                text = {
+                                                    Text(
+                                                        text = mode.label,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (picked) FontWeight.ExtraBold else FontWeight.Medium,
+                                                        color = if (picked) hk.crimsonText else hk.inkPrimary,
+                                                    )
+                                                },
+                                                trailingIcon = if (picked) {
+                                                    {
+                                                        Icon(
+                                                            Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = hk.crimsonText,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                    }
+                                                } else null,
+                                                onClick = {
+                                                    expenseSortMode = mode
+                                                    sortMenuOpen = false
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -1647,7 +1776,94 @@ fun GroupDetailScreen(
                                     color = hk.inkMuted,
                                     fontSize = 13.sp,
                                 )
-                                if (activeFilterLabel != null) {
+                                if (selectedTab == GroupTab.EXPENSES) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${filteredExpenseCards.size} ${if (filteredExpenseCards.size == 1) "expense" else "expenses"}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = hk.inkMuted,
+                                )
+                                Box {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(hk.cardAlt)
+                                            .border(1.dp, hk.border.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+                                            .clickable { sortMenuOpen = true }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                            contentDescription = "Sort expenses",
+                                            tint = hk.crimsonText,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = expenseSortMode.label,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = hk.inkPrimary,
+                                            maxLines = 1,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = hk.inkSecondary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = sortMenuOpen,
+                                        onDismissRequest = { sortMenuOpen = false },
+                                        containerColor = hk.card,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, hk.border),
+                                        shadowElevation = 8.dp,
+                                    ) {
+                                        ExpenseSortMode.entries.forEach { mode ->
+                                            val picked = expenseSortMode == mode
+                                            DropdownMenuItem(
+                                                modifier = Modifier.background(
+                                                    if (picked) hk.crimsonSoft.copy(alpha = 0.55f) else Color.Transparent
+                                                ),
+                                                text = {
+                                                    Text(
+                                                        text = mode.label,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (picked) FontWeight.ExtraBold else FontWeight.Medium,
+                                                        color = if (picked) hk.crimsonText else hk.inkPrimary,
+                                                    )
+                                                },
+                                                trailingIcon = if (picked) {
+                                                    {
+                                                        Icon(
+                                                            Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = hk.crimsonText,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                    }
+                                                } else null,
+                                                onClick = {
+                                                    expenseSortMode = mode
+                                                    sortMenuOpen = false
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (activeFilterLabel != null) {
                                     Button(
                                         onClick = {
                                             dateFilterMode = TxDateFilterMode.ALL
@@ -1699,6 +1915,7 @@ fun GroupDetailScreen(
                             member = m,
                             myMemberId = myMemberId,
                             currency = currency,
+                            onClick = { viewingMemberProfile = m },
                         )
                     }
                 }
@@ -1722,7 +1939,94 @@ fun GroupDetailScreen(
                                     color = hk.inkMuted,
                                     fontSize = 13.sp,
                                 )
-                                if (activeFilterLabel != null) {
+                                if (selectedTab == GroupTab.EXPENSES) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${filteredExpenseCards.size} ${if (filteredExpenseCards.size == 1) "expense" else "expenses"}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = hk.inkMuted,
+                                )
+                                Box {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(hk.cardAlt)
+                                            .border(1.dp, hk.border.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+                                            .clickable { sortMenuOpen = true }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                            contentDescription = "Sort expenses",
+                                            tint = hk.crimsonText,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = expenseSortMode.label,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = hk.inkPrimary,
+                                            maxLines = 1,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = hk.inkSecondary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = sortMenuOpen,
+                                        onDismissRequest = { sortMenuOpen = false },
+                                        containerColor = hk.card,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, hk.border),
+                                        shadowElevation = 8.dp,
+                                    ) {
+                                        ExpenseSortMode.entries.forEach { mode ->
+                                            val picked = expenseSortMode == mode
+                                            DropdownMenuItem(
+                                                modifier = Modifier.background(
+                                                    if (picked) hk.crimsonSoft.copy(alpha = 0.55f) else Color.Transparent
+                                                ),
+                                                text = {
+                                                    Text(
+                                                        text = mode.label,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (picked) FontWeight.ExtraBold else FontWeight.Medium,
+                                                        color = if (picked) hk.crimsonText else hk.inkPrimary,
+                                                    )
+                                                },
+                                                trailingIcon = if (picked) {
+                                                    {
+                                                        Icon(
+                                                            Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = hk.crimsonText,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                    }
+                                                } else null,
+                                                onClick = {
+                                                    expenseSortMode = mode
+                                                    sortMenuOpen = false
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (activeFilterLabel != null) {
                                     Button(
                                         onClick = {
                                             dateFilterMode = TxDateFilterMode.ALL
@@ -2025,6 +2329,19 @@ fun GroupDetailScreen(
                 onDismiss = { viewingProofId = null },
             )
         }
+
+        val inspectedMember = viewingMemberProfile
+        if (inspectedMember != null) {
+            MemberProfileDialog(
+                api = api,
+                cacheStore = cacheStore,
+                groupId = groupId,
+                member = inspectedMember,
+                myMemberId = myMemberId,
+                currencyCode = currency,
+                onDismiss = { viewingMemberProfile = null },
+            )
+        }
     }
 }
 
@@ -2176,7 +2493,7 @@ private data class ExpenseCardUi(
     val category: ExpenseCategoryUi,
     val formattedTotal: String,
     val formattedDate: String,
-    val loggedDate: String?,
+    val loggedDateTime: String,
     val primaryPayerName: String,
     val primaryPayerAvatarUrl: String?,
     val primaryPayerAmount: String,
@@ -2198,139 +2515,118 @@ private fun ExpenseRowCard(
     val hk = LocalHisaabColors.current
     val exp = ui.expense
     val cat = ui.category
+    val catBg = lerp(cat.lightBg, cat.darkBg, hk.darkProgress)
+    val catTint = lerp(cat.lightTint, cat.darkTint, hk.darkProgress)
 
     Column(
         modifier = Modifier
             .padding(horizontal = 14.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(hk.card)
-            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1. Single-pass Header: Category Icon + Title + Category/Date + Total & Actions
+        // 1. Top Strip (mirrors SettlementRowCard: Category & Split pills on left, bold Amount on right)
         Row(
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ExpenseCategoryTile(exp.category)
-            Column(
+            Row(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    exp.title,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 15.sp,
-                    color = hk.inkPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(catBg)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
                 ) {
-                    Text(
-                        cat.label,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = lerp(cat.lightTint, cat.darkTint, hk.darkProgress),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(lerp(cat.lightBg, cat.darkBg, hk.darkProgress))
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    Icon(
+                        imageVector = cat.icon,
+                        contentDescription = null,
+                        tint = catTint,
+                        modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        ui.formattedDate,
+                        text = cat.label,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = hk.inkSecondary,
+                        fontWeight = FontWeight.Bold,
+                        color = catTint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (ui.loggedDate != null) {
-                    Text(
-                        "Logged ${ui.loggedDate}",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = hk.brassText,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(hk.brassSoft)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
-                }
-                if (exp.notes.isNotBlank()) {
-                    Text(
-                        exp.notes,
-                        fontSize = 12.sp,
-                        color = hk.inkMuted,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
                 Text(
-                    ui.formattedTotal,
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 15.sp,
-                    color = hk.inkPrimary,
+                    text = ui.splitTypeLabel,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = hk.brassText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(hk.brassSoft)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
-                if (ui.canEdit || ui.canDelete) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (ui.canEdit) {
-                            IconButton(
-                                onClick = onEdit,
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = hk.settledText, modifier = Modifier.size(HisaabSizes.iconButton))
-                            }
-                        }
-                        if (ui.canDelete) {
-                            IconButton(
-                                onClick = onDelete,
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = hk.crimsonText, modifier = Modifier.size(HisaabSizes.iconButton))
-                            }
-                        }
-                    }
-                }
+            }
+            Text(
+                text = ui.formattedTotal,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp,
+                color = hk.inkPrimary,
+                maxLines = 1,
+            )
+        }
+
+        // 2. Title & optional Notes (full width, clean hierarchy)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = exp.title,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.5.sp,
+                lineHeight = 20.sp,
+                color = hk.inkPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (exp.notes.isNotBlank()) {
+                Text(
+                    text = exp.notes,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = hk.inkMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
-        // 2. Highlighted PAID BY bar (single-pass Row, 1 avatar, zero FlowRow)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(11.dp))
-                .background(hk.settledSoft)
-                .border(1.dp, hk.settled.copy(alpha = 0.35f), RoundedCornerShape(11.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MemberAvatar(
-                name = ui.primaryPayerName,
-                avatarUrl = ui.primaryPayerAvatarUrl,
-                size = 24.dp,
-                ringColor = hk.settled,
-            )
-            Column(modifier = Modifier.weight(1f)) {
+        // 3. Structured Paid By & Shared Among rows (mirrors SettlementParty clarity)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MemberAvatar(
+                    name = ui.primaryPayerName,
+                    avatarUrl = ui.primaryPayerAvatarUrl,
+                    size = 30.dp,
+                    ringColor = hk.settled,
+                )
                 Text(
-                    text = "PAID BY",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.7.sp,
-                    color = hk.settledText,
+                    text = "Paid by",
+                    color = hk.inkMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.widthIn(min = 46.dp),
                 )
                 Text(
                     text = if (ui.extraPayersCount > 0) {
@@ -2338,66 +2634,121 @@ private fun ExpenseRowCard(
                     } else {
                         ui.primaryPayerName
                     },
-                    fontSize = 12.5.sp,
+                    color = hk.settledText,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = hk.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
             }
-            if (ui.primaryPayerAmount.isNotEmpty()) {
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(hk.cardAlt)
+                    .border(1.dp, hk.border.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
                 Text(
-                    text = ui.primaryPayerAmount,
-                    fontFamily = JetBrainsMonoFamily,
+                    text = "Shared among ${ui.splitCount}",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = hk.inkMuted,
+                )
+                Text(
+                    text = ui.splitSummary,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = hk.settledText,
+                    lineHeight = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = hk.inkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
-        // 3. Clean SHARED AMONG bar (single-pass Column + Text, zero FlowRow, zero extra AsyncImages)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(11.dp))
-                .background(hk.cardAlt)
-                .border(1.dp, hk.border.copy(alpha = 0.55f), RoundedCornerShape(11.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+        HorizontalDivider(color = hk.border.copy(alpha = 0.55f))
+
+        // 4. Footer (mirrors SettlementRowCard: Expense Date & Logged Time on left, Actions on right)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "SHARED AMONG (${ui.splitCount})",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.7.sp,
-                    color = hk.inkMuted,
+                    text = "Date: ${ui.formattedDate}",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = hk.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = ui.splitTypeLabel,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = hk.brassText,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(hk.brassSoft)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = hk.inkMuted,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "Logged ${ui.loggedDateTime}",
+                        fontSize = 11.sp,
+                        color = hk.inkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Text(
-                text = ui.splitSummary,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = hk.inkSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+
+            if (ui.canEdit || ui.canDelete) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (ui.canEdit) {
+                        OutlinedButton(
+                            onClick = onEdit,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, hk.border),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = hk.cardAlt,
+                                contentColor = hk.settledText,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Edit", modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Edit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (ui.canDelete) {
+                        OutlinedButton(
+                            onClick = onDelete,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, hk.crimsonText.copy(alpha = 0.4f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = hk.crimsonSoft,
+                                contentColor = hk.crimsonText,
+                            ),
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2407,8 +2758,14 @@ private fun MemberRowCard(
     member: GroupMemberDto,
     myMemberId: String,
     currency: String,
+    onClick: () -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val subtitle = remember(member.phoneNumber, member.email, member.inviteEmail) {
+        member.phoneNumber?.takeIf { it.isNotBlank() }
+            ?: member.email?.takeIf { it.isNotBlank() }
+            ?: member.inviteEmail?.takeIf { it.isNotBlank() }
+    }
     Row(
         modifier = Modifier
             .padding(horizontal = 14.dp)
@@ -2416,6 +2773,7 @@ private fun MemberRowCard(
             .clip(RoundedCornerShape(16.dp))
             .background(hk.card)
             .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2432,22 +2790,41 @@ private fun MemberRowCard(
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
                 color = hk.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (!member.inviteEmail.isNullOrBlank()) {
-                Text(member.inviteEmail, fontSize = 11.sp, color = hk.inkMuted)
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    color = hk.inkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
-        Text(
-            text = if (member.netBalance == 0L) "Settled" else CurrencyFormatter.format(member.netBalance, currency, showSign = true),
-            fontFamily = JetBrainsMonoFamily,
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = 14.sp,
-            color = when {
-                member.netBalance == 0L -> hk.inkMuted
-                member.netBalance > 0L -> hk.settledText
-                else -> hk.crimsonText
-            },
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = if (member.netBalance == 0L) "Settled" else CurrencyFormatter.format(member.netBalance, currency, showSign = true),
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp,
+                color = when {
+                    member.netBalance == 0L -> hk.inkMuted
+                    member.netBalance > 0L -> hk.settledText
+                    else -> hk.crimsonText
+                },
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "View profile",
+                tint = hk.inkMuted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

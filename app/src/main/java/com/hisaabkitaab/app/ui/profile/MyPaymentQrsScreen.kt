@@ -24,12 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,44 +48,38 @@ import com.hisaabkitaab.app.ui.components.PaymentMethodLogo
 import com.hisaabkitaab.app.ui.components.ProfilePhotoCropDialog
 import com.hisaabkitaab.app.ui.components.QrCropDialog
 import com.hisaabkitaab.app.ui.components.ToastKind
-import com.hisaabkitaab.app.ui.theme.HisaabColors
 import com.hisaabkitaab.app.ui.theme.HisaabSizes
 import com.hisaabkitaab.app.ui.theme.LocalHisaabColors
 import com.hisaabkitaab.app.ui.theme.LocalIsOnline
 import kotlinx.coroutines.launch
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 private data class QrPlatformSpec(
     val id: String,
     val label: String,
-    val subtitle: String,
-    val outline: (HisaabColors) -> Color,
+    val emptyHint: String,
 )
 
 private val QR_PLATFORMS = listOf(
     QrPlatformSpec(
         id = "ESEWA",
         label = "eSewa",
-        subtitle = "Upload your eSewa receive QR",
-        outline = { lerp(Color(0xFF287719), Color(0xFF77D957), it.darkProgress) },
+        emptyHint = "No QR added",
     ),
     QrPlatformSpec(
         id = "KHALTI",
         label = "Khalti by IME",
-        subtitle = "Upload your Khalti by IME receive QR",
-        outline = { it.crimsonText },
+        emptyHint = "No QR added",
     ),
     QrPlatformSpec(
         id = "BANK",
         label = "Bank Transfer",
-        subtitle = "Fonepay / Mobile Banking / ConnectIPS QR",
-        outline = { lerp(Color(0xFF1D4ED8), Color(0xFF82AEFF), it.darkProgress) },
+        emptyHint = "Fonepay / ConnectIPS QR",
     ),
 )
 
 private val PHONE_REGEX = Regex("^[+]?[0-9\\s\\-()]{7,20}$")
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MyPaymentQrsScreen(
     api: ApiClient,
@@ -105,8 +97,10 @@ fun MyPaymentQrsScreen(
     // Profile photo & phone number state
     var pendingAvatarUri by remember { mutableStateOf<Uri?>(null) }
     var savingAvatar by remember { mutableStateOf(false) }
+    var avatarOptionsOpen by remember { mutableStateOf(false) }
     var confirmRemoveAvatar by remember { mutableStateOf(false) }
     var phoneInput by remember(user.phoneNumber) { mutableStateOf(user.phoneNumber.orEmpty()) }
+    var editPhoneDialogOpen by remember { mutableStateOf(false) }
     var savingPhone by remember { mutableStateOf(false) }
     var phoneError by remember { mutableStateOf<String?>(null) }
 
@@ -191,10 +185,8 @@ fun MyPaymentQrsScreen(
             try {
                 val res = api.uploadMyAvatar(compressed.bytes, compressed.mimeType)
                 onUserUpdated(user.copy(avatarUrl = res.avatarUrl))
-                val kb = max(1, (res.sizeBytes / 1024f).roundToInt())
                 toast.show(
-                    title = "Profile photo updated!",
-                    body = "Compressed to $kb KB.",
+                    title = "Profile photo updated",
                     kind = ToastKind.SUCCESS,
                 )
             } catch (e: Exception) {
@@ -214,7 +206,7 @@ fun MyPaymentQrsScreen(
         phoneError = null
         if (!requireOnline("save your phone number")) return
         if (trimmed.isNotEmpty() && !PHONE_REGEX.matches(trimmed)) {
-            phoneError = "Enter a valid phone number (e.g. 98XXXXXXXX or +977 98XXXXXXXX)"
+            phoneError = "Enter a valid phone number (e.g. 98XXXXXXXX)"
             return
         }
         savingPhone = true
@@ -222,8 +214,9 @@ fun MyPaymentQrsScreen(
             try {
                 val res = api.updateProfile(trimmed.ifEmpty { null })
                 onUserUpdated(res.user)
+                editPhoneDialogOpen = false
                 toast.show(
-                    title = if (trimmed.isNotEmpty()) "Phone number saved!" else "Phone number cleared",
+                    title = if (trimmed.isNotEmpty()) "Phone number saved" else "Phone number cleared",
                     kind = ToastKind.SUCCESS,
                 )
             } catch (e: Exception) {
@@ -252,8 +245,8 @@ fun MyPaymentQrsScreen(
                     qrsByMethod = updatedMap
                     cacheStore.saveMyPaymentQrs(updatedMap.values.toList())
                     toast.show(
-                        title = if (nextBank.isNotBlank()) "Bank updated!" else "Bank cleared",
-                        body = nextBank.takeIf { it.isNotBlank() }?.let { "Bank QR set to $it." },
+                        title = if (nextBank.isNotBlank()) "Bank updated" else "Bank cleared",
+                        body = nextBank.takeIf { it.isNotBlank() },
                         kind = ToastKind.SUCCESS,
                     )
                 } catch (e: Exception) {
@@ -292,7 +285,7 @@ fun MyPaymentQrsScreen(
                 cacheStore.saveMyPaymentQrs(updatedMap.values.toList())
                 cacheStore.saveQrImageBytes("my_${spec.id}", res.qr.updatedAt, compressed.bytes)
                 toast.show(
-                    title = "${spec.label} QR saved!",
+                    title = "${spec.label} QR saved",
                     body = "Friends can now scan it during Settle Up.",
                     kind = ToastKind.SUCCESS,
                 )
@@ -329,15 +322,25 @@ fun MyPaymentQrsScreen(
         }
     }
 
+    fun onAvatarTapped() {
+        if (savingAvatar || !requireOnline("update your profile photo")) return
+        if (user.avatarUrl.isNullOrBlank()) {
+            avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } else {
+            avatarOptionsOpen = true
+        }
+    }
+
     val anyBusy = uploadingMethod != null || removingMethod != null
     val uploadedCount = QR_PLATFORMS.count { qrsByMethod.containsKey(it.id) }
     val phoneChanged = phoneInput.trim() != user.phoneNumber.orEmpty().trim()
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = hk.canvas,
         topBar = {
             Column {
-                Surface(color = hk.cardAlt, shadowElevation = 0.dp) {
+                Surface(color = hk.cardAlt, shadowElevation = 1.dp) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -356,24 +359,16 @@ fun MyPaymentQrsScreen(
                                 modifier = Modifier.size(HisaabSizes.iconNav),
                             )
                         }
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "Profile",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 18.sp,
-                                color = hk.inkPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "$uploadedCount of ${QR_PLATFORMS.size} payment QRs ready",
-                                fontSize = 12.sp,
-                                color = hk.inkSecondary,
-                            )
-                        }
+                        Text(
+                            text = "Profile",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp,
+                            color = hk.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                HorizontalDivider(color = hk.border.copy(alpha = 0.5f))
                 OfflineModeBanner(isOnline = isOnline)
             }
         },
@@ -384,491 +379,280 @@ fun MyPaymentQrsScreen(
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Branded Profile Hero Banner with Photo Update
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = Color.Transparent,
+            // Branded Profile Hero Card (Profile photo on top, Name, Email & Contact Number centered below)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF981926), Color(0xFF6B101A), Color(0xFF3A060D))
+                            listOf(Color(0xFF981926), Color(0xFF6D101A), Color(0xFF3D070E))
                         )
-                    ),
+                    )
+                    .border(
+                        1.dp,
+                        Color(0xFFF6D277).copy(alpha = 0.4f),
+                        RoundedCornerShape(24.dp),
+                    )
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                Box(
+                    modifier = Modifier.clickable(enabled = !savingAvatar) { onAvatarTapped() },
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clickable(enabled = !savingAvatar) {
-                                    if (requireOnline("update your profile photo")) {
-                                        avatarPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    }
-                                },
-                        ) {
-                            MemberAvatar(
-                                name = user.name,
-                                avatarUrl = user.avatarUrl,
-                                size = 66.dp,
-                                ringColor = Color(0xFFF6D277),
-                            )
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFF6D277))
-                                    .border(2.dp, Color(0xFF6B101A), CircleShape),
-                            ) {
-                                if (savingAvatar) {
-                                    CircularProgressIndicator(
-                                        color = Color(0xFF3A060D),
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(12.dp),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CameraAlt,
-                                        contentDescription = "Change photo",
-                                        tint = Color(0xFF3A060D),
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = user.name,
-                                color = Color.White,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 17.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = user.email,
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val savedPhone = user.phoneNumber?.takeIf { it.isNotBlank() }
-                            if (savedPhone != null) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(top = 2.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Phone,
-                                        contentDescription = null,
-                                        tint = Color(0xFFF6D277),
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                    Text(
-                                        text = savedPhone,
-                                        color = Color(0xFFF6D277),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Surface(
-                            onClick = {
-                                if (!savingAvatar && requireOnline("update your profile photo")) {
-                                    avatarPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                }
-                            },
-                            color = Color.White.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Upload,
-                                    contentDescription = null,
-                                    tint = Color(0xFFF6D277),
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Text(
-                                    text = if (savingAvatar) "Updating..." else "Change Photo",
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
-
-                        if (!user.avatarUrl.isNullOrBlank()) {
-                            Surface(
-                                onClick = {
-                                    if (!savingAvatar && requireOnline("remove your profile photo")) {
-                                        confirmRemoveAvatar = true
-                                    }
-                                },
-                                color = Color.Black.copy(alpha = 0.22f),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.9f),
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Text(
-                                        text = "Remove",
-                                        color = Color.White.copy(alpha = 0.92f),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Profile Details Section (Phone Number)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.Person,
-                        contentDescription = null,
-                        tint = hk.crimsonText,
-                        modifier = Modifier.size(20.dp),
+                    MemberAvatar(
+                        name = user.name,
+                        avatarUrl = user.avatarUrl,
+                        size = 86.dp,
+                        ringColor = Color(0xFFF6D277),
                     )
-                    Text(
-                        text = "Profile Details",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 15.5.sp,
-                        color = hk.inkPrimary,
-                    )
-                }
-
-                Surface(
-                    color = hk.card,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, hk.border),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .align(Alignment.BottomEnd)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFF6D277))
+                            .border(2.dp, Color(0xFF5A0B14), CircleShape),
                     ) {
-                        Text(
-                            text = "Phone Number",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = hk.inkPrimary,
-                        )
-                        OutlinedTextField(
-                            value = phoneInput,
-                            onValueChange = {
-                                if (it.length <= 25) {
-                                    phoneInput = it
-                                    phoneError = null
-                                }
-                            },
-                            placeholder = {
-                                Text(
-                                    "e.g. 98XXXXXXXX or +977 98XXXXXXXX",
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.Phone,
-                                    contentDescription = null,
-                                    tint = hk.inkMuted,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            },
-                            singleLine = true,
-                            isError = phoneError != null,
-                            enabled = !savingPhone && isOnline,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            shape = RoundedCornerShape(13.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = hk.cardAlt,
-                                unfocusedContainerColor = hk.cardAlt,
-                                focusedTextColor = hk.inkPrimary,
-                                unfocusedTextColor = hk.inkPrimary,
-                                focusedBorderColor = hk.crimson,
-                                unfocusedBorderColor = hk.border,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (phoneError != null) {
-                            Text(
-                                text = phoneError!!,
-                                fontSize = 11.5.sp,
-                                color = hk.crimsonText,
-                                fontWeight = FontWeight.Medium,
+                        if (savingAvatar) {
+                            CircularProgressIndicator(
+                                color = Color(0xFF3D070E),
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp),
                             )
-                        }
-                        Button(
-                            enabled = !savingPhone && phoneChanged && isOnline,
-                            onClick = { savePhoneNumber() },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = hk.crimson,
-                                contentColor = Color.White,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp),
-                        ) {
-                            if (savingPhone) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Saving...", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            } else {
-                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Save Number", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.CameraAlt,
+                                contentDescription = "Change profile photo",
+                                tint = Color(0xFF3D070E),
+                                modifier = Modifier.size(15.dp),
+                            )
                         }
                     }
                 }
-            }
 
-            // My Payment QRs Section
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.QrCode2,
-                    contentDescription = null,
-                    tint = hk.crimsonText,
-                    modifier = Modifier.size(20.dp),
+                Spacer(Modifier.height(4.dp))
+
+                Text(
+                    text = user.name,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 19.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "My Payment QRs",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 15.5.sp,
-                    color = hk.inkPrimary,
+                    text = user.email,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+
+                val savedPhone = user.phoneNumber?.takeIf { it.isNotBlank() }
+                Surface(
+                    onClick = {
+                        if (requireOnline("update your phone number")) {
+                            phoneInput = user.phoneNumber.orEmpty()
+                            phoneError = null
+                            editPhoneDialogOpen = true
+                        }
+                    },
+                    color = Color.White.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, Color(0xFFF6D277).copy(alpha = 0.35f)),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Phone,
+                            contentDescription = null,
+                            tint = Color(0xFFF6D277),
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = savedPhone ?: "Add phone number",
+                            color = if (savedPhone != null) Color(0xFFF6D277) else Color.White.copy(alpha = 0.9f),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            imageVector = if (savedPhone != null) Icons.Rounded.Edit else Icons.Rounded.Add,
+                            contentDescription = if (savedPhone != null) "Edit phone number" else "Add phone number",
+                            tint = Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.size(13.5.dp),
+                        )
+                    }
+                }
             }
 
-            if (loading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 36.dp),
-                    contentAlignment = Alignment.Center,
+            // Payment QRs Section
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(color = hk.crimson, strokeWidth = 2.5.dp)
+                    Text(
+                        text = "Payment QRs",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp,
+                        color = hk.inkPrimary,
+                    )
+                    Text(
+                        text = "$uploadedCount of ${QR_PLATFORMS.size} added",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = hk.inkMuted,
+                    )
                 }
-            } else {
-                QR_PLATFORMS.forEach { spec ->
-                    val qrDto: PaymentQrDto? = qrsByMethod[spec.id]
-                    val resolvedUrl = remember(qrDto?.qrUrl) { api.resolveAssetUrl(qrDto?.qrUrl) }
-                    val cachedBytes = qrBytesByMethod[spec.id]
-                    val qrImageModel: Any? = cachedBytes ?: resolvedUrl
-                    val isUploadingThis = uploadingMethod == spec.id
-                    val isRemovingThis = removingMethod == spec.id
-                    val isBank = spec.id == "BANK"
-                    val activeBankName = if (isBank) {
-                        selectedBankName.takeIf { it.isNotBlank() } ?: qrDto?.bankName
-                    } else null
 
-                    Surface(
-                        color = hk.card,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        border = BorderStroke(1.5.dp, spec.outline(hk)),
+                if (loading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                PaymentMethodLogo(
-                                    method = spec.id,
-                                    bankName = activeBankName,
-                                    size = 34.dp,
-                                )
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = spec.label,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 15.sp,
-                                            color = hk.inkPrimary,
-                                        )
-                                        if (qrDto != null) {
-                                            Surface(
-                                                color = hk.settledSoft,
-                                                shape = RoundedCornerShape(999.dp),
-                                            ) {
-                                                Text(
-                                                    text = "Saved",
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = hk.settledText,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = when {
-                                            isBank && !activeBankName.isNullOrBlank() -> activeBankName
-                                            qrDto != null -> "Tap preview to zoom or replace anytime"
-                                            else -> spec.subtitle
-                                        },
-                                        fontSize = 12.sp,
-                                        color = hk.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                        CircularProgressIndicator(color = hk.crimson, strokeWidth = 2.5.dp)
+                    }
+                } else {
+                    QR_PLATFORMS.forEach { spec ->
+                        val qrDto: PaymentQrDto? = qrsByMethod[spec.id]
+                        val resolvedUrl = remember(qrDto?.qrUrl) { api.resolveAssetUrl(qrDto?.qrUrl) }
+                        val cachedBytes = qrBytesByMethod[spec.id]
+                        val qrImageModel: Any? = cachedBytes ?: resolvedUrl
+                        val isUploadingThis = uploadingMethod == spec.id
+                        val isRemovingThis = removingMethod == spec.id
+                        val isBank = spec.id == "BANK"
+                        val activeBankName = if (isBank) {
+                            selectedBankName.takeIf { it.isNotBlank() } ?: qrDto?.bankName
+                        } else null
 
-                                if (qrImageModel != null) {
-                                    val thumbReq = remember(qrImageModel) {
-                                        ImageRequest.Builder(context)
-                                            .data(qrImageModel)
-                                            .crossfade(false)
-                                            .build()
-                                    }
+                        Surface(
+                            color = hk.card,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, hk.border),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(15.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .size(64.dp)
+                                            .size(42.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.White)
-                                            .border(1.dp, hk.border, RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                previewSpecAndModel = Triple(spec, qrImageModel, activeBankName)
-                                            }
-                                            .padding(4.dp),
+                                            .background(hk.cardAlt)
+                                            .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
                                     ) {
-                                        AsyncImage(
-                                            model = thumbReq,
-                                            contentDescription = "${spec.label} QR preview",
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier.fillMaxSize(),
+                                        PaymentMethodLogo(
+                                            method = spec.id,
+                                            bankName = activeBankName,
+                                            size = 28.dp,
                                         )
-                                        if (isUploadingThis || isRemovingThis) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(Color.Black.copy(alpha = 0.48f)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                CircularProgressIndicator(
-                                                    color = Color.White,
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(20.dp),
+                                    }
+
+                                    Column(
+                                        Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            Text(
+                                                text = spec.label,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 15.sp,
+                                                color = hk.inkPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (qrDto != null) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CheckCircle,
+                                                    contentDescription = "Saved",
+                                                    tint = hk.settledText,
+                                                    modifier = Modifier.size(16.dp),
                                                 )
+                                            }
+                                        }
+                                        if (qrDto == null) {
+                                            Text(
+                                                text = spec.emptyHint,
+                                                fontSize = 12.sp,
+                                                color = hk.inkMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+
+                                    if (qrImageModel != null) {
+                                        val thumbReq = remember(qrImageModel) {
+                                            ImageRequest.Builder(context)
+                                                .data(qrImageModel)
+                                                .crossfade(false)
+                                                .build()
+                                        }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color.White)
+                                                .border(1.dp, hk.border, RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    previewSpecAndModel = Triple(spec, qrImageModel, activeBankName)
+                                                }
+                                                .padding(4.dp),
+                                        ) {
+                                            AsyncImage(
+                                                model = thumbReq,
+                                                contentDescription = "${spec.label} QR preview",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                            if (isUploadingThis || isRemovingThis) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(Color.Black.copy(alpha = 0.48f)),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    CircularProgressIndicator(
+                                                        color = Color.White,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            // Nepal Bank Dropdown Selector inside Bank Transfer QR Card
-                            if (isBank) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    HorizontalDivider(color = hk.border.copy(alpha = 0.5f))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.AccountBalance,
-                                                contentDescription = null,
-                                                tint = spec.outline(hk),
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                            Text(
-                                                text = "Bank Name",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = hk.inkPrimary,
-                                            )
-                                        }
-                                        if (savingBankName) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            ) {
-                                                CircularProgressIndicator(
-                                                    color = spec.outline(hk),
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(12.dp),
-                                                )
-                                                Text(
-                                                    text = "Saving...",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = spec.outline(hk),
-                                                )
-                                            }
-                                        }
-                                    }
-
+                                // Compact Nepal Bank Picker inside Bank Transfer Card (single source of truth)
+                                if (isBank) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -888,7 +672,7 @@ fun MyPaymentQrsScreen(
                                             size = 22.dp,
                                         )
                                         Text(
-                                            text = activeBankName ?: "Select your bank (Nepal)",
+                                            text = activeBankName ?: "Select bank (optional)",
                                             fontSize = 13.sp,
                                             fontWeight = if (!activeBankName.isNullOrBlank()) FontWeight.Bold else FontWeight.Medium,
                                             color = if (!activeBankName.isNullOrBlank()) hk.inkPrimary else hk.inkMuted,
@@ -896,106 +680,109 @@ fun MyPaymentQrsScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                                            contentDescription = "Choose bank",
-                                            tint = hk.inkSecondary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-
-                                    if (qrDto == null && !activeBankName.isNullOrBlank()) {
-                                        Text(
-                                            text = "$activeBankName will be saved when you upload your Bank QR.",
-                                            fontSize = 11.sp,
-                                            color = hk.inkMuted,
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                OutlinedButton(
-                                    enabled = !anyBusy,
-                                    onClick = {
-                                        if (requireOnline("upload your ${spec.label} QR")) {
-                                            pendingPickMethod = spec.id
-                                            qrPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, hk.border),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = hk.cardAlt,
-                                        contentColor = hk.inkPrimary,
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    if (isUploadingThis) {
-                                        CircularProgressIndicator(
-                                            color = hk.crimsonText,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = "Uploading...",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    } else {
-                                        Icon(
-                                            if (qrDto != null) Icons.Rounded.Upload else Icons.Rounded.QrCode2,
-                                            contentDescription = null,
-                                            tint = hk.crimsonText,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = if (qrDto != null) "Replace QR" else "Upload ${spec.label} QR",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                }
-
-                                if (qrDto != null) {
-                                    OutlinedButton(
-                                        enabled = !anyBusy,
-                                        onClick = {
-                                            if (requireOnline("remove your ${spec.label} QR")) {
-                                                confirmRemoveSpec = spec
-                                            }
-                                        },
-                                        modifier = Modifier.size(48.dp),
-                                        shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, hk.crimsonText.copy(alpha = 0.4f)),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = hk.crimsonSoft,
-                                            contentColor = hk.crimsonText,
-                                            disabledContainerColor = hk.cardAlt,
-                                            disabledContentColor = hk.inkMuted,
-                                        ),
-                                        contentPadding = PaddingValues(0.dp),
-                                    ) {
-                                        if (isRemovingThis) {
+                                        if (savingBankName) {
                                             CircularProgressIndicator(
                                                 color = hk.crimsonText,
                                                 strokeWidth = 2.dp,
-                                                modifier = Modifier.size(20.dp),
+                                                modifier = Modifier.size(15.dp),
                                             )
                                         } else {
                                             Icon(
-                                                Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Remove ${spec.label} QR",
-                                                modifier = Modifier.size(22.dp),
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = "Choose bank",
+                                                tint = hk.inkSecondary,
+                                                modifier = Modifier.size(19.dp),
                                             )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedButton(
+                                        enabled = !anyBusy,
+                                        onClick = {
+                                            if (requireOnline("upload your ${spec.label} QR")) {
+                                                pendingPickMethod = spec.id
+                                                qrPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, hk.border),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = hk.cardAlt,
+                                            contentColor = hk.inkPrimary,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(42.dp),
+                                    ) {
+                                        if (isUploadingThis) {
+                                            CircularProgressIndicator(
+                                                color = hk.crimsonText,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Uploading...",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        } else {
+                                            Icon(
+                                                if (qrDto != null) Icons.Rounded.Upload else Icons.Rounded.QrCode2,
+                                                contentDescription = null,
+                                                tint = hk.crimsonText,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = if (qrDto != null) "Replace QR" else "Upload QR",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+
+                                    if (qrDto != null) {
+                                        OutlinedButton(
+                                            enabled = !anyBusy,
+                                            onClick = {
+                                                if (requireOnline("remove your ${spec.label} QR")) {
+                                                    confirmRemoveSpec = spec
+                                                }
+                                            },
+                                            modifier = Modifier.size(42.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, hk.crimsonText.copy(alpha = 0.35f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = hk.crimsonSoft,
+                                                contentColor = hk.crimsonText,
+                                                disabledContainerColor = hk.cardAlt,
+                                                disabledContentColor = hk.inkMuted,
+                                            ),
+                                            contentPadding = PaddingValues(0.dp),
+                                        ) {
+                                            if (isRemovingThis) {
+                                                CircularProgressIndicator(
+                                                    color = hk.crimsonText,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            } else {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Remove ${spec.label} QR",
+                                                    modifier = Modifier.size(19.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1004,16 +791,168 @@ fun MyPaymentQrsScreen(
                     }
                 }
             }
+        }
+    }
 
-            Text(
-                text = "Shown to friends when they settle up with you.",
-                fontSize = 12.sp,
-                color = hk.inkMuted,
-                textAlign = TextAlign.Center,
+    // Edit Phone Number Dialog (keeps Profile screen clean with zero duplicate phone card)
+    if (editPhoneDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { if (!savingPhone) editPhoneDialogOpen = false },
+            containerColor = hk.card,
+            title = {
+                Text(
+                    text = if (user.phoneNumber.isNullOrBlank()) "Add Phone Number" else "Edit Phone Number",
+                    fontWeight = FontWeight.ExtraBold,
+                    color = hk.inkPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = phoneInput,
+                        onValueChange = {
+                            if (it.length <= 25) {
+                                phoneInput = it
+                                phoneError = null
+                            }
+                        },
+                        placeholder = {
+                            Text("98XXXXXXXX", fontSize = 13.5.sp, color = hk.inkMuted)
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Phone,
+                                contentDescription = null,
+                                tint = hk.inkMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        trailingIcon = if (phoneInput.isNotEmpty()) {
+                            {
+                                IconButton(onClick = {
+                                    phoneInput = ""
+                                    phoneError = null
+                                }) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Clear phone number",
+                                        tint = hk.inkMuted,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        isError = phoneError != null,
+                        enabled = !savingPhone,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = hk.cardAlt,
+                            unfocusedContainerColor = hk.cardAlt,
+                            focusedTextColor = hk.inkPrimary,
+                            unfocusedTextColor = hk.inkPrimary,
+                            focusedBorderColor = hk.crimson,
+                            unfocusedBorderColor = hk.border,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (phoneError != null) {
+                        Text(
+                            text = phoneError!!,
+                            fontSize = 11.5.sp,
+                            color = hk.crimsonText,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !savingPhone && phoneChanged,
+                    onClick = { savePhoneNumber() },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = hk.crimson,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text(if (savingPhone) "Saving..." else "Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !savingPhone,
+                    onClick = { editPhoneDialogOpen = false },
+                ) {
+                    Text("Cancel", color = hk.inkSecondary, fontWeight = FontWeight.SemiBold)
+                }
+            },
+        )
+    }
+
+    // Minimal Bottom Sheet for Profile Photo Actions (when photo already exists)
+    if (avatarOptionsOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { avatarOptionsOpen = false },
+            containerColor = hk.card,
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 10.dp),
-            )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Profile Photo",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp,
+                    color = hk.inkPrimary,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+                Surface(
+                    onClick = {
+                        avatarOptionsOpen = false
+                        avatarPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    color = hk.cardAlt,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, hk.border),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, null, tint = hk.crimsonText, modifier = Modifier.size(20.dp))
+                        Text("Change Photo", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = hk.inkPrimary)
+                    }
+                }
+                Surface(
+                    onClick = {
+                        avatarOptionsOpen = false
+                        confirmRemoveAvatar = true
+                    },
+                    color = hk.crimsonSoft,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, hk.crimson.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, null, tint = hk.crimsonText, modifier = Modifier.size(20.dp))
+                        Text("Remove Photo", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = hk.crimsonText)
+                    }
+                }
+            }
         }
     }
 
@@ -1121,14 +1060,19 @@ fun MyPaymentQrsScreen(
             onDismissRequest = { previewSpecAndModel = null },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            Surface(
-                color = hk.card,
-                shape = RoundedCornerShape(24.dp),
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxWidth(0.9f)
-                    .widthIn(max = 380.dp)
-                    .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+                    .widthIn(max = 400.dp)
+                    .fillMaxWidth(0.92f),
             ) {
+                Surface(
+                    color = hk.card,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxHeight * 0.88f)
+                        .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+                ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -1197,6 +1141,7 @@ fun MyPaymentQrsScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -1270,5 +1215,6 @@ fun MyPaymentQrsScreen(
                 }
             },
         )
+    }
     }
 }

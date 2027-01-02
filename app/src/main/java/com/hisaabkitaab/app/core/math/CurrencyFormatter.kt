@@ -23,6 +23,19 @@ object CurrencyFormatter {
         CurrencyMeta("AUD", "A$", "Australian Dollar", 2),
         CurrencyMeta("CAD", "C$", "Canadian Dollar", 2),
         CurrencyMeta("JPY", "¥", "Japanese Yen", 0),
+        CurrencyMeta("AED", "AED ", "UAE Dirham", 2),
+        CurrencyMeta("QAR", "QAR ", "Qatari Riyal", 2),
+        CurrencyMeta("SAR", "SAR ", "Saudi Riyal", 2),
+        CurrencyMeta("MYR", "RM ", "Malaysian Ringgit", 2),
+        CurrencyMeta("SGD", "S$", "Singapore Dollar", 2),
+        CurrencyMeta("CNY", "CN¥", "Chinese Yuan", 2),
+        CurrencyMeta("KRW", "₩", "South Korean Won", 0),
+        CurrencyMeta("THB", "฿", "Thai Baht", 2),
+        CurrencyMeta("HKD", "HK$", "Hong Kong Dollar", 2),
+        CurrencyMeta("CHF", "CHF ", "Swiss Franc", 2),
+        CurrencyMeta("KWD", "KWD ", "Kuwaiti Dinar", 2),
+        CurrencyMeta("BHD", "BHD ", "Bahraini Dinar", 2),
+        CurrencyMeta("OMR", "OMR ", "Omani Rial", 2),
     )
 
     private val byCode = supportedCurrencies.associateBy { it.code }

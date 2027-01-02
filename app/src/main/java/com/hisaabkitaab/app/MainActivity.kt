@@ -536,6 +536,7 @@ class MainActivity : ComponentActivity() {
                                 user = user,
                                 onUserUpdated = { updated ->
                                     currentUser = updated
+                                    cacheStore.patchUserAvatarInCachedGroups(updated.id, updated.avatarUrl)
                                     scope.launch(Dispatchers.IO) {
                                         sessionStore.saveCachedUser(updated)
                                     }

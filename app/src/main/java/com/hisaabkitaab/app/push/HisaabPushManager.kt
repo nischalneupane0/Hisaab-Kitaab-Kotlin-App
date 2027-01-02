@@ -17,6 +17,7 @@ object HisaabPushManager {
     const val CHANNEL_SETTLEMENTS = "hk_settlements_ledger"
     const val CHANNEL_REMINDERS = "hk_reminders_ledger"
     const val CHANNEL_GROUP_ACTIVITY = "hk_group_activity_ledger"
+    const val CHANNEL_DOWNLOADS = "hk_downloads"
 
     const val EXTRA_GROUP_ID = "hk_extra_group_id"
     const val EXTRA_TARGET_TAB = "hk_extra_target_tab"
@@ -101,7 +102,15 @@ object HisaabPushManager {
             }
             channel.setSound(sound, LedgerSound.attributes)
         }
-        nm.createNotificationChannels(channels)
+        val downloadsChannel = NotificationChannel(
+            CHANNEL_DOWNLOADS,
+            "Downloads",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Notifications when payment QRs are saved to your Gallery."
+            enableVibration(true)
+        }
+        nm.createNotificationChannels(channels + downloadsChannel)
     }
 
     private fun isFirebaseConfigured(context: Context): Boolean {

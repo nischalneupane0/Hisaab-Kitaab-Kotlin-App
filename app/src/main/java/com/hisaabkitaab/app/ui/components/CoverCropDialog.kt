@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -110,15 +111,21 @@ fun CoverCropDialog(
         onDismissRequest = { if (!cropping) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            color = hk.card,
-            shape = RoundedCornerShape(24.dp),
-            tonalElevation = 8.dp,
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .widthIn(max = 420.dp)
-                .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+                .widthIn(max = 440.dp)
+                .fillMaxWidth(0.94f),
         ) {
+            val stageHeight = (maxHeight * 0.44f).coerceIn(180.dp, 300.dp)
+            Surface(
+                color = hk.card,
+                shape = RoundedCornerShape(24.dp),
+                tonalElevation = 8.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight * 0.92f)
+                    .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+            ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Header
                 Row(
@@ -139,19 +146,12 @@ fun CoverCropDialog(
                             tint = hk.crimsonText,
                             modifier = Modifier.size(20.dp),
                         )
-                        Column {
-                            Text(
-                                text = "Adjust Cover Photo",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = hk.inkPrimary,
-                            )
-                            Text(
-                                text = "Drag and pinch to frame the banner",
-                                fontSize = 11.5.sp,
-                                color = hk.inkSecondary,
-                            )
-                        }
+                        Text(
+                            text = "Crop Cover Photo",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = hk.inkPrimary,
+                        )
                     }
 
                     TextButton(
@@ -185,7 +185,7 @@ fun CoverCropDialog(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(300.dp)
+                        .height(stageHeight)
                         .background(Color(0xFF100E0E))
                         .clipToBounds()
                         .onSizeChanged { stageSize = it }
@@ -261,13 +261,23 @@ fun CoverCropDialog(
                                 drawLine(gridColor, Offset(left, top + thirdH), Offset(right, top + thirdH), strokeWidth = 1f)
                                 drawLine(gridColor, Offset(left, top + thirdH * 2f), Offset(right, top + thirdH * 2f), strokeWidth = 1f)
 
-                                // Bright crisp crop border
+                                // Bright crisp crop border + corner brackets
                                 drawRect(
-                                    color = Color.White,
+                                    color = Color.White.copy(alpha = 0.75f),
                                     topLeft = Offset(left, top),
                                     size = Size(effectiveCropWidthPx, cropHeightPx),
-                                    style = Stroke(width = 2.dp.toPx()),
+                                    style = Stroke(width = 1.5.dp.toPx()),
                                 )
+                                val hLen = 18.dp.toPx()
+                                val hStroke = 3.dp.toPx()
+                                drawLine(Color.White, Offset(left, top), Offset(left + hLen, top), hStroke, StrokeCap.Square)
+                                drawLine(Color.White, Offset(left, top), Offset(left, top + hLen), hStroke, StrokeCap.Square)
+                                drawLine(Color.White, Offset(right - hLen, top), Offset(right, top), hStroke, StrokeCap.Square)
+                                drawLine(Color.White, Offset(right, top), Offset(right, top + hLen), hStroke, StrokeCap.Square)
+                                drawLine(Color.White, Offset(left, bottom), Offset(left + hLen, bottom), hStroke, StrokeCap.Square)
+                                drawLine(Color.White, Offset(left, bottom - hLen), Offset(left, bottom), hStroke, StrokeCap.Square)
+                                drawLine(Color.White, Offset(right - hLen, bottom), Offset(right, bottom), hStroke, StrokeCap.Square)
+                                drawLine(Color.White, Offset(right, bottom - hLen), Offset(right, bottom), hStroke, StrokeCap.Square)
                             }
                         }
                     }
@@ -393,6 +403,7 @@ fun CoverCropDialog(
                     }
                 }
             }
+        }
         }
     }
 }

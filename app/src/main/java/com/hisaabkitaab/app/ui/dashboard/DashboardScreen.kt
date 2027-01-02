@@ -61,6 +61,7 @@ import com.hisaabkitaab.app.R
 import com.hisaabkitaab.app.core.date.CalendarSystem
 import com.hisaabkitaab.app.core.date.NepaliDateConverter
 import com.hisaabkitaab.app.core.math.CurrencyFormatter
+import com.hisaabkitaab.app.core.math.ExchangeRateService
 import com.hisaabkitaab.app.core.share.AppShare
 import com.hisaabkitaab.app.core.update.AppUpdateChecker
 import com.hisaabkitaab.app.core.update.AppUpdateInfo
@@ -427,6 +428,11 @@ fun DashboardScreen(
     LaunchedEffect(isOnline) {
         // loadGroups also clears pending indicators immediately when the connection drops.
         loadGroups()
+        if (isOnline) {
+            scope.launch {
+                runCatching { ExchangeRateService.getTodayRates(context, api.httpClient) }
+            }
+        }
     }
 
     val primaryCurrency = remember(groups) { groups.firstOrNull()?.currencyCode ?: "NPR" }
@@ -447,7 +453,7 @@ fun DashboardScreen(
                 drawerContentColor = hk.inkPrimary,
                 modifier = Modifier.width(304.dp),
             ) {
-                // Profile header (tap to open Profile section)
+                // Drawer account header (display only — Profile opens from the Profile menu item)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -456,31 +462,31 @@ fun DashboardScreen(
                                 listOf(Color(0xFF981926), Color(0xFF6D101A), Color(0xFF3D070E))
                             )
                         )
-                        .clickable {
-                            scope.launch { drawerState.close() }
-                            onOpenMyPaymentQrs()
-                        }
                         .statusBarsPadding()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         MemberAvatar(
                             name = user.name,
                             avatarUrl = user.avatarUrl,
-                            size = HisaabSizes.avatarLarge,
+                            size = 58.dp,
                             ringColor = Color(0xFFF6D277),
                             photoFadeMs = SignInMotion.ExitMs,
                         )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             Text(
                                 text = user.name,
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 16.sp,
+                                lineHeight = 20.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -488,6 +494,7 @@ fun DashboardScreen(
                                 text = user.email,
                                 color = Color.White.copy(alpha = 0.85f),
                                 fontSize = 12.sp,
+                                lineHeight = 16.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -495,18 +502,19 @@ fun DashboardScreen(
                             if (phone != null) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Phone,
                                         contentDescription = null,
                                         tint = Color(0xFFF6D277),
-                                        modifier = Modifier.size(12.dp),
+                                        modifier = Modifier.size(12.5.dp),
                                     )
                                     Text(
                                         text = phone,
                                         color = Color(0xFFF6D277),
-                                        fontSize = 11.5.sp,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -526,6 +534,19 @@ fun DashboardScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     NavigationDrawerItem(
+                        icon = { Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
+                        label = { Text("Profile", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenMyPaymentQrs()
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedIconColor = hk.crimsonText,
+                            unselectedTextColor = hk.inkPrimary,
+                        ),
+                    )
+                    NavigationDrawerItem(
                         icon = { Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
                         label = { Text("My Groups", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
                         badge = {
@@ -540,30 +561,6 @@ fun DashboardScreen(
                             selectedIconColor = hk.crimsonText,
                             selectedTextColor = hk.crimsonText,
                             selectedBadgeColor = hk.crimsonText,
-                        ),
-                    )
-                    NavigationDrawerItem(
-                        icon = { Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(HisaabSizes.iconNav)) },
-                        label = {
-                            Column {
-                                Text("Profile", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    text = "Photo, phone & Payment QRs",
-                                    fontSize = 11.sp,
-                                    color = hk.inkMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenMyPaymentQrs()
-                        },
-                        colors = NavigationDrawerItemDefaults.colors(
-                            unselectedIconColor = hk.crimsonText,
-                            unselectedTextColor = hk.inkPrimary,
                         ),
                     )
                     NavigationDrawerItem(
@@ -586,7 +583,7 @@ fun DashboardScreen(
                     HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
                     Spacer(Modifier.height(8.dp))
 
-                    // Animated Light/Dark Appearance Toggle Row
+                    // Animated Light/Dark Appearance Toggle Row (left icon tracks drag live just like Calendar row)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -605,9 +602,10 @@ fun DashboardScreen(
                                 size = HisaabSizes.iconNav,
                                 sunColor = Color(0xFFD97706),
                                 moonColor = Color(0xFFF6D277),
+                                progressOverride = hk.darkProgress,
                             )
                             Text(
-                                text = if (isDark) "Dark Mode" else "Light Mode",
+                                text = if (hk.darkProgress >= 0.5f) "Dark Mode" else "Light Mode",
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
                                 color = hk.inkPrimary,
@@ -1913,18 +1911,6 @@ private fun GroupCard(
                         )
                     }
                 }
-                Text(
-                    text = group.currencyCode,
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                )
             }
         }
 
@@ -1984,40 +1970,24 @@ private fun GroupCard(
                     }
                 }
                 if (coverUrl.isNullOrBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (pinned) hk.brassSoft else hk.cardAlt)
-                                .border(
-                                    1.dp,
-                                    if (pinned) hk.brass.copy(alpha = 0.7f) else hk.border,
-                                    RoundedCornerShape(9.dp),
-                                )
-                                .clickable(enabled = !isPinning, onClick = onTogglePin),
-                        ) {
-                            Icon(
-                                imageVector = if (pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                                contentDescription = if (pinned) "Unpin group" else "Pin group",
-                                tint = if (pinned) hk.brassText else hk.inkMuted,
-                                modifier = Modifier.size(15.dp),
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (pinned) hk.brassSoft else hk.cardAlt)
+                            .border(
+                                1.dp,
+                                if (pinned) hk.brass.copy(alpha = 0.7f) else hk.border,
+                                RoundedCornerShape(9.dp),
                             )
-                        }
-                        Text(
-                            text = group.currencyCode,
-                            color = hk.crimsonText,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(hk.cardAlt)
-                                .border(1.dp, hk.border, RoundedCornerShape(999.dp))
-                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                            .clickable(enabled = !isPinning, onClick = onTogglePin),
+                    ) {
+                        Icon(
+                            imageVector = if (pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                            contentDescription = if (pinned) "Unpin group" else "Pin group",
+                            tint = if (pinned) hk.brassText else hk.inkMuted,
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
@@ -2030,7 +2000,7 @@ private fun GroupCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = when {
                             settled -> "STATUS"
@@ -2098,7 +2068,6 @@ fun CreateGroupScreen(
 
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
-    var currencyCode by remember { mutableStateOf("NPR") }
     var autoConfirm by remember { mutableStateOf(false) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var croppedCover by remember { mutableStateOf<CompressedCoverImage?>(null) }
@@ -2200,19 +2169,6 @@ fun CreateGroupScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf("NPR", "INR", "USD", "EUR").forEach { code ->
-                        FilterChip(
-                            selected = currencyCode == code,
-                            onClick = { currencyCode = code },
-                            enabled = !submitting,
-                            label = { Text(code, fontSize = 12.sp) },
-                        )
-                    }
-                }
-                Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -2235,7 +2191,7 @@ fun CreateGroupScreen(
                             val res = api.createGroup(
                                 name = name.trim(),
                                 description = description.trim(),
-                                currencyCode = currencyCode,
+                                currencyCode = "NPR",
                                 autoConfirmSettlements = autoConfirm,
                             )
                             val cover = croppedCover

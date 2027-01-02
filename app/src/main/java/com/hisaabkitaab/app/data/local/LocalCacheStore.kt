@@ -119,6 +119,51 @@ class LocalCacheStore(context: Context) {
         saveGroups(updated)
     }
 
+    /**
+     * Immediately updates a user's avatarUrl inside all cached group bundles so their new profile
+     * photo appears across group headers, member lists, expenses, and settlements right away
+     * without performing disk decryption on the Main UI thread.
+     */
+    fun patchUserAvatarInCachedGroups(userId: String, avatarUrl: String?) {
+        // 1. Patch hot in-memory bundles immediately on caller thread (zero I/O)
+        val patchedIds = HashSet<String>()
+        for ((gid, bundle) in memoryBundles.entries) {
+            var changed = false
+            val updatedMembers = bundle.detail.members.map { m ->
+                if (m.userId == userId && m.avatarUrl != avatarUrl) {
+                    changed = true
+                    m.copy(avatarUrl = avatarUrl)
+                } else {
+                    m
+                }
+            }
+            if (changed) {
+                patchedIds += gid
+                saveGroupBundle(gid, bundle.copy(detail = bundle.detail.copy(members = updatedMembers)))
+            }
+        }
+        // 2. Patch any remaining cold disk-cached bundles asynchronously on IO
+        ioScope.launch {
+            val allGroupIds = getGroups()?.map { it.id }.orEmpty()
+            for (gid in allGroupIds) {
+                if (gid in patchedIds) continue
+                val bundle = getGroupBundle(gid) ?: continue
+                var changed = false
+                val updatedMembers = bundle.detail.members.map { m ->
+                    if (m.userId == userId && m.avatarUrl != avatarUrl) {
+                        changed = true
+                        m.copy(avatarUrl = avatarUrl)
+                    } else {
+                        m
+                    }
+                }
+                if (changed) {
+                    saveGroupBundle(gid, bundle.copy(detail = bundle.detail.copy(members = updatedMembers)))
+                }
+            }
+        }
+    }
+
     fun getGroupBundle(groupId: String): CachedGroupBundle? {
         memoryBundles[groupId]?.let { return it }
         val raw = readEncrypted("$KEY_GROUP_PREFIX$groupId") ?: return null

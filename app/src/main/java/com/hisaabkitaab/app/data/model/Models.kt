@@ -122,6 +122,8 @@ data class GroupMemberDto(
     val displayName: String,
     val avatarUrl: String? = null,
     val inviteEmail: String? = null,
+    val email: String? = null,
+    val phoneNumber: String? = null,
     val role: String = "MEMBER",
     val status: String = "ACTIVE",
     val netBalance: Long = 0L,
@@ -301,6 +303,9 @@ data class UploadPaymentQrResponse(
 data class MemberPaymentQrsResponse(
     val memberId: String = "",
     val displayName: String = "",
+    val avatarUrl: String? = null,
+    val email: String? = null,
+    val phoneNumber: String? = null,
     val qrs: List<PaymentQrDto> = emptyList(),
 )
 

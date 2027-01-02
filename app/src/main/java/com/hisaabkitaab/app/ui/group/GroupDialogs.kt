@@ -89,11 +89,12 @@ fun AddEditExpenseDialog(
     onSaved: (wasEdit: Boolean) -> Unit,
 ) {
     val hk = LocalHisaabColors.current
+    val context = LocalContext.current
     val calendarSystem = LocalCalendarSystem.current
     val scope = rememberCoroutineScope()
     val activeMembers = remember(members) { members.filter { it.status != "LEFT" } }
     val isEditing = editingExpense != null
-    val currencySymbol = CurrencyFormatter.getMeta(currencyCode).symbol
+    val targetCurrencyCode = remember(currencyCode) { currencyCode.ifBlank { "NPR" }.uppercase() }
     val todayDate = remember { LocalDate.now() }
     val yesterdayDate = remember(todayDate) { todayDate.minusDays(1) }
     val initialExpenseDate = remember(editingExpense) {
@@ -101,9 +102,15 @@ fun AddEditExpenseDialog(
     }
 
     var title by remember { mutableStateOf(editingExpense?.title ?: "") }
+    var inputCurrencyCode by remember {
+        mutableStateOf(if (editingExpense != null) targetCurrencyCode else "NPR")
+    }
+    var currencyMenuOpen by remember { mutableStateOf(false) }
+    var exchangeRates by remember { mutableStateOf(ExchangeRateService.getCachedOrFallback(context)) }
+    var loadingRates by remember { mutableStateOf(false) }
     var amountStr by remember {
         mutableStateOf(
-            editingExpense?.let { CurrencyFormatter.fromMinorUnits(it.totalAmount, currencyCode) } ?: ""
+            editingExpense?.let { CurrencyFormatter.fromMinorUnits(it.totalAmount, targetCurrencyCode) } ?: ""
         )
     }
     var selectedExpenseDate by remember { mutableStateOf(initialExpenseDate) }
@@ -128,7 +135,7 @@ fun AddEditExpenseDialog(
         mutableStateOf<Map<String, String>>(
             editingExpense?.splits?.associate { s ->
                 val text = when (editingExpense.splitType) {
-                    "EXACT" -> CurrencyFormatter.fromMinorUnits(s.amountOwed, currencyCode)
+                    "EXACT" -> CurrencyFormatter.fromMinorUnits(s.amountOwed, targetCurrencyCode)
                     "PERCENT", "SHARES" -> (s.shareValue ?: 1.0).toString()
                     else -> ""
                 }
@@ -139,38 +146,110 @@ fun AddEditExpenseDialog(
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val totalMinor = remember(amountStr, currencyCode) {
-        runCatching { CurrencyFormatter.toMinorUnits(amountStr, currencyCode) }.getOrDefault(0L)
+    fun refreshExchangeRates(force: Boolean = false) {
+        val targetDateIso = selectedExpenseDate.toString()
+        scope.launch {
+            loadingRates = true
+            try {
+                exchangeRates = ExchangeRateService.getRatesForDate(
+                    context = context,
+                    httpClient = api.httpClient,
+                    targetDateIso = targetDateIso,
+                    forceRefresh = force,
+                )
+            } finally {
+                loadingRates = false
+            }
+        }
     }
 
-    val splitPreview = remember(totalMinor, splitType, selectedIds, customValues, currencyCode) {
+    LaunchedEffect(selectedExpenseDate) {
+        exchangeRates = ExchangeRateService.getCachedOrFallback(context, selectedExpenseDate.toString())
+        refreshExchangeRates(force = false)
+    }
+
+    val inputCurrencyMeta = remember(inputCurrencyCode) { CurrencyFormatter.getMeta(inputCurrencyCode) }
+    val isForeignCurrency = inputCurrencyCode != targetCurrencyCode
+    val activeConversionRate = remember(inputCurrencyCode, targetCurrencyCode, exchangeRates) {
+        exchangeRates.conversionRate(inputCurrencyCode, targetCurrencyCode)
+    }
+
+    val rawInputMinor = remember(amountStr, inputCurrencyCode) {
+        runCatching { CurrencyFormatter.toMinorUnits(amountStr, inputCurrencyCode) }.getOrDefault(0L)
+    }
+
+    val totalMinor = remember(amountStr, inputCurrencyCode, targetCurrencyCode, exchangeRates) {
+        if (amountStr.isBlank()) 0L
+        else runCatching {
+            ExchangeRateService.convertToTargetMinorUnits(
+                amountInput = amountStr,
+                fromCurrencyCode = inputCurrencyCode,
+                targetCurrencyCode = targetCurrencyCode,
+                rates = exchangeRates,
+            )
+        }.getOrDefault(0L)
+    }
+
+    val splitPreview = remember(
+        totalMinor,
+        rawInputMinor,
+        splitType,
+        selectedIds,
+        customValues,
+        inputCurrencyCode,
+        targetCurrencyCode,
+        isForeignCurrency,
+    ) {
         if (totalMinor <= 0L || selectedIds.isEmpty()) return@remember null
-        val inputs = selectedIds.map { id ->
-            val v = when (splitType) {
-                SplitType.EQUAL -> null
-                SplitType.EXACT -> runCatching {
-                    CurrencyFormatter.toMinorUnits(customValues[id] ?: "0", currencyCode).toDouble()
-                }.getOrDefault(0.0)
-                SplitType.PERCENT -> (customValues[id]?.toDoubleOrNull() ?: 0.0)
-                SplitType.SHARES -> (customValues[id]?.toDoubleOrNull() ?: 1.0)
+        if (splitType == SplitType.EXACT && isForeignCurrency) {
+            val rawInputs = selectedIds.map { id ->
+                id to runCatching {
+                    CurrencyFormatter.toMinorUnits(customValues[id] ?: "0", inputCurrencyCode)
+                }.getOrDefault(0L)
             }
-            SplitParticipantInput(id, v)
+            val rawSum = rawInputs.sumOf { it.second }
+            if (rawSum != rawInputMinor) {
+                return@remember SplitResult.Error(
+                    "Exact splits sum to ${CurrencyFormatter.format(rawSum, inputCurrencyCode)}, must equal ${CurrencyFormatter.format(rawInputMinor, inputCurrencyCode)}"
+                )
+            }
+            val shareInputs = rawInputs.map { (id, v) -> SplitParticipantInput(id, v.toDouble()) }
+            SplitCalculator.calculate(totalMinor, SplitType.SHARES, shareInputs)
+        } else {
+            val inputs = selectedIds.map { id ->
+                val v = when (splitType) {
+                    SplitType.EQUAL -> null
+                    SplitType.EXACT -> runCatching {
+                        CurrencyFormatter.toMinorUnits(customValues[id] ?: "0", targetCurrencyCode).toDouble()
+                    }.getOrDefault(0.0)
+                    SplitType.PERCENT -> (customValues[id]?.toDoubleOrNull() ?: 0.0)
+                    SplitType.SHARES -> (customValues[id]?.toDoubleOrNull() ?: 1.0)
+                }
+                SplitParticipantInput(id, v)
+            }
+            SplitCalculator.calculate(totalMinor, splitType, inputs)
         }
-        SplitCalculator.calculate(totalMinor, splitType, inputs)
     }
 
     Dialog(
         onDismissRequest = { if (!submitting) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            color = hk.card,
-            shape = RoundedCornerShape(24.dp),
+        BoxWithConstraints(
             modifier = Modifier
+                .widthIn(max = 460.dp)
                 .fillMaxWidth(0.94f)
-                .heightIn(max = 680.dp)
-                .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+                .imePadding(),
         ) {
+            val compact = maxHeight < 530.dp
+            Surface(
+                color = hk.card,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight * (if (compact) 0.96f else 0.88f))
+                    .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+            ) {
             Column {
                 // Header
                 Row(
@@ -205,23 +284,250 @@ fun AddEditExpenseDialog(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            label = { Text("Description") },
-                            placeholder = { Text("Dinner, Taxi") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1.4f),
-                        )
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Description") },
+                        placeholder = { Text("Dinner, Taxi, Groceries") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    // Currency Picker (default NPR / Rs) + Amount Input
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box {
+                            Surface(
+                                onClick = { currencyMenuOpen = true },
+                                color = hk.cardAlt,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .height(56.dp)
+                                    .border(
+                                        1.dp,
+                                        if (isForeignCurrency) hk.crimson else hk.border,
+                                        RoundedCornerShape(12.dp),
+                                    ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Column(horizontalAlignment = Alignment.Start) {
+                                        Text(
+                                            text = inputCurrencyMeta.code,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isForeignCurrency) hk.crimsonText else hk.inkPrimary,
+                                        )
+                                        Text(
+                                            text = inputCurrencyMeta.symbol.trim(),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = hk.inkMuted,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (currencyMenuOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Select currency",
+                                        tint = hk.inkSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = currencyMenuOpen,
+                                onDismissRequest = { currencyMenuOpen = false },
+                                containerColor = hk.card,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, hk.border),
+                                shadowElevation = 8.dp,
+                                offset = DpOffset(0.dp, 6.dp),
+                                modifier = Modifier
+                                    .width(268.dp)
+                                    .heightIn(max = 310.dp),
+                            ) {
+                                CurrencyFormatter.supportedCurrencies.forEach { cur ->
+                                    val picked = inputCurrencyCode == cur.code
+                                    val curRate = exchangeRates.rateToNpr(cur.code)
+                                    DropdownMenuItem(
+                                        modifier = Modifier.background(
+                                            if (picked) hk.crimsonSoft.copy(alpha = 0.55f) else Color.Transparent
+                                        ),
+                                        leadingIcon = {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .defaultMinSize(minWidth = 36.dp)
+                                                    .height(28.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(if (picked) hk.crimson else hk.cardAlt)
+                                                    .border(
+                                                        1.dp,
+                                                        if (picked) hk.crimson else hk.border,
+                                                        RoundedCornerShape(8.dp),
+                                                    )
+                                                    .padding(horizontal = 6.dp),
+                                            ) {
+                                                Text(
+                                                    text = cur.symbol.trim(),
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (picked) Color.White else hk.inkPrimary,
+                                                )
+                                            }
+                                        },
+                                        text = {
+                                            Column {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = cur.code,
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = if (picked) hk.crimsonText else hk.inkPrimary,
+                                                    )
+                                                    Text(
+                                                        text = cur.name,
+                                                        fontSize = 11.5.sp,
+                                                        color = hk.inkSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                if (cur.code == "NPR") {
+                                                    Text(
+                                                        text = "Default · Nepal Rupee (Rs)",
+                                                        fontSize = 10.5.sp,
+                                                        color = hk.settledText,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                } else if (curRate != null) {
+                                                    Text(
+                                                        text = "1 ${cur.code} = Rs ${ExchangeRateService.formatRateBadge(curRate)}",
+                                                        fontSize = 10.5.sp,
+                                                        fontFamily = JetBrainsMonoFamily,
+                                                        color = hk.inkMuted,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        trailingIcon = if (picked) {
+                                            {
+                                                Icon(
+                                                    Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = hk.crimsonText,
+                                                    modifier = Modifier.size(HisaabSizes.iconButton),
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            inputCurrencyCode = cur.code
+                                            currencyMenuOpen = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
                         OutlinedTextField(
                             value = amountStr,
                             onValueChange = { amountStr = it },
-                            label = { Text("Amount ($currencySymbol)") },
+                            label = { Text("Amount (${inputCurrencyMeta.symbol.trim()})") },
+                            placeholder = { Text("0.00") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
+                    }
+
+                    // Live NPR Conversion Banner when a foreign currency (INR, USD, EUR, etc.) is selected
+                    if (isForeignCurrency) {
+                        val rate = activeConversionRate
+                        val targetLabel = if (targetCurrencyCode == "NPR") "NPR" else targetCurrencyCode
+                        Surface(
+                            color = hk.settledSoft.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, hk.settled.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    if (totalMinor > 0L && rawInputMinor > 0L) {
+                                        Text(
+                                            text = "${CurrencyFormatter.format(rawInputMinor, inputCurrencyCode)} $inputCurrencyCode  →  ${CurrencyFormatter.format(totalMinor, targetCurrencyCode)}",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = hk.settledText,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Auto-converts $inputCurrencyCode to $targetLabel (Rs)",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = hk.settledText,
+                                        )
+                                    }
+                                    val rateMetaText = when {
+                                        loadingRates -> "Fetching NRB rate for ${selectedExpenseDate}..."
+                                        rate != null -> {
+                                            val sourceTag = if (exchangeRates.isLive) {
+                                                "${exchangeRates.source} · ${exchangeRates.displayStamp()}"
+                                            } else {
+                                                "Offline rate · ${exchangeRates.date}"
+                                            }
+                                            "1 $inputCurrencyCode = ${CurrencyFormatter.getMeta(targetCurrencyCode).symbol}${ExchangeRateService.formatRateBadge(rate)} ($sourceTag)"
+                                        }
+                                        else -> "Rate unavailable for $inputCurrencyCode"
+                                    }
+                                    Text(
+                                        text = rateMetaText,
+                                        fontSize = 11.sp,
+                                        color = hk.inkSecondary,
+                                    )
+                                }
+                                IconButton(
+                                    enabled = !loadingRates,
+                                    onClick = { refreshExchangeRates(force = true) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    if (loadingRates) {
+                                        CircularProgressIndicator(
+                                            color = hk.settledText,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Refresh today's exchange rate",
+                                            tint = hk.settledText,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Expense Date Selector (defaults to Today; quick Today/Yesterday pills + native calendar picker)
@@ -646,7 +952,7 @@ fun AddEditExpenseDialog(
                                 }
                                 Text(
                                     text = previewMap?.get(m.id)?.let {
-                                        CurrencyFormatter.format(it.amountOwed, currencyCode)
+                                        CurrencyFormatter.format(it.amountOwed, targetCurrencyCode)
                                     } ?: "-",
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 12.sp,
@@ -705,9 +1011,20 @@ fun AddEditExpenseDialog(
                                         else ->
                                             NepaliDateConverter.localDateToIsoNoonNpt(selectedExpenseDate)
                                     }
+                                    val finalNotes = buildString {
+                                        val userNotes = notes.trim()
+                                        append(userNotes)
+                                        if (isForeignCurrency && rawInputMinor > 0L && activeConversionRate != null) {
+                                            val fxSummary = "${CurrencyFormatter.format(rawInputMinor, inputCurrencyCode)} $inputCurrencyCode @ 1 $inputCurrencyCode = ${CurrencyFormatter.getMeta(targetCurrencyCode).symbol}${ExchangeRateService.formatRateBadge(activeConversionRate)}"
+                                            if (!userNotes.contains(inputCurrencyCode, ignoreCase = true)) {
+                                                if (isNotEmpty()) append(" · ")
+                                                append(fxSummary)
+                                            }
+                                        }
+                                    }.take(500)
                                     val req = ApiClient.ExpenseWriteReq(
                                         title = title.trim(),
-                                        notes = notes.trim(),
+                                        notes = finalNotes,
                                         category = category,
                                         totalAmount = totalMinor,
                                         splitType = splitType.name,
@@ -745,6 +1062,7 @@ fun AddEditExpenseDialog(
                     }
                 }
             }
+        }
         }
     }
 
@@ -1332,8 +1650,21 @@ fun SettleUpDialog(
     val isQrCapableMethod = paymentMethod == "ESEWA" || paymentMethod == "KHALTI" || paymentMethod == "BANK"
 
     LaunchedEffect(toId, isMarkReceived) {
-        if (toId.isBlank() || isMarkReceived) {
+        if (toId.isBlank()) {
             loadingReceiverQrs = false
+            return@LaunchedEffect
+        }
+        if (isMarkReceived) {
+            val myLocal = cacheStore.getMyPaymentQrs()
+            if (myLocal != null) {
+                qrCacheByMember[toId] = myLocal
+            }
+            loadingReceiverQrs = false
+            runCatching {
+                val res = api.listMyPaymentQrs()
+                qrCacheByMember[toId] = res.qrs
+                cacheStore.saveMyPaymentQrs(res.qrs)
+            }
             return@LaunchedEffect
         }
         // Immediately hydrate from encrypted local cache so QRs render offline in 0 ms
@@ -1424,14 +1755,21 @@ fun SettleUpDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            color = hk.card,
-            shape = RoundedCornerShape(24.dp),
+        BoxWithConstraints(
             modifier = Modifier
+                .widthIn(max = 460.dp)
                 .fillMaxWidth(0.94f)
-                .heightIn(max = 640.dp)
-                .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+                .imePadding(),
         ) {
+            val compact = maxHeight < 530.dp
+            Surface(
+                color = hk.card,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight * (if (compact) 0.96f else 0.88f))
+                    .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+            ) {
             Column {
                 Row(
                     modifier = Modifier
@@ -1684,11 +2022,17 @@ fun SettleUpDialog(
                     )
 
                     // 5 Official Payment Method Cards (Bank, eSewa, Khalti, IME Pay, Cash)
+                    val receiverBankName = remember(receiverQrs) {
+                        receiverQrs.firstOrNull { it.method.equals("BANK", ignoreCase = true) }?.bankName
+                            ?.takeIf { it.isNotBlank() }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Payment Method", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = hk.inkSecondary)
                         PAYMENT_METHOD_OPTIONS.chunked(2).forEach { rowItems ->
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Max),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 rowItems.forEach { opt ->
@@ -1698,6 +2042,7 @@ fun SettleUpDialog(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier
                                             .weight(1f)
+                                            .fillMaxHeight()
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(if (picked) opt.accentColor.copy(alpha = 0.14f) else hk.cardAlt)
                                             .border(
@@ -1708,21 +2053,31 @@ fun SettleUpDialog(
                                             .clickable { paymentMethod = opt.id }
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                     ) {
-                                        val receiverBankName = remember(receiverQrs) {
-                                            receiverQrs.firstOrNull { it.method.equals("BANK", ignoreCase = true) }?.bankName
-                                        }
+                                        val isBankWithSelection = opt.id == "BANK" && receiverBankName != null
                                         PaymentMethodLogo(
                                             method = opt.id,
                                             bankName = if (opt.id == "BANK") receiverBankName else null,
                                             size = HisaabSizes.paymentLogoCard,
                                         )
-                                        Text(
-                                            text = opt.label,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            color = hk.inkPrimary,
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isBankWithSelection) receiverBankName!! else opt.label,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = if (isBankWithSelection) 12.sp else 13.sp,
+                                                color = hk.inkPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (isBankWithSelection) {
+                                                Text(
+                                                    text = "Bank",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = hk.inkMuted,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
                                         if (picked) {
                                             Icon(Icons.Rounded.CheckCircle, null, tint = hk.settled, modifier = Modifier.size(HisaabSizes.iconButton))
                                         }
@@ -2151,6 +2506,7 @@ fun SettleUpDialog(
                 }
             }
         }
+        }
     }
 
     // Full-Screen White-Backed Receiver QR Zoom Dialog (works online & offline)
@@ -2307,14 +2663,21 @@ fun InviteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            color = hk.card,
-            shape = RoundedCornerShape(24.dp),
+        BoxWithConstraints(
             modifier = Modifier
+                .widthIn(max = 460.dp)
                 .fillMaxWidth(0.94f)
-                .heightIn(max = 660.dp)
-                .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+                .imePadding(),
         ) {
+            val compact = maxHeight < 530.dp
+            Surface(
+                color = hk.card,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight * (if (compact) 0.96f else 0.88f))
+                    .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+            ) {
             Column {
                 Row(
                     modifier = Modifier
@@ -2459,6 +2822,7 @@ fun InviteDialog(
                 }
             }
         }
+        }
     }
 
     if (confirmResetOpen) {
@@ -2564,14 +2928,20 @@ fun PaymentReceiptDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            color = hk.card,
-            shape = RoundedCornerShape(26.dp),
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .heightIn(max = 680.dp)
-                .border(1.dp, hk.border, RoundedCornerShape(26.dp)),
+                .widthIn(max = 460.dp)
+                .fillMaxWidth(0.94f),
         ) {
+            val compact = maxHeight < 530.dp
+            Surface(
+                color = hk.card,
+                shape = RoundedCornerShape(26.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight * (if (compact) 0.96f else 0.88f))
+                    .border(1.dp, hk.border, RoundedCornerShape(26.dp)),
+            ) {
             Column {
                 // Emerald Verified Receipt Header (compact so details + screenshot stay visible immediately)
                 Column(
@@ -2812,6 +3182,7 @@ fun PaymentReceiptDialog(
                 }
             }
         }
+        }
     }
 
     if (proofZoomOpen && !resolvedProofUrl.isNullOrBlank()) {
@@ -3011,14 +3382,20 @@ fun ExpenseDetailDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            color = hk.card,
-            shape = RoundedCornerShape(24.dp),
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .heightIn(max = 700.dp)
-                .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+                .widthIn(max = 460.dp)
+                .fillMaxWidth(0.94f),
         ) {
+            val compact = maxHeight < 530.dp
+            Surface(
+                color = hk.card,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight * (if (compact) 0.96f else 0.88f))
+                    .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+            ) {
             Column {
                 // Header
                 Row(
@@ -3367,6 +3744,7 @@ fun ExpenseDetailDialog(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -3885,6 +4263,641 @@ fun CustomDateRangePickerDialog(
                         shape = RoundedCornerShape(10.dp),
                     ) {
                         Text("Apply Range", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MemberProfileDialog(
+    api: ApiClient,
+    cacheStore: LocalCacheStore,
+    groupId: String,
+    member: GroupMemberDto,
+    myMemberId: String,
+    currencyCode: String,
+    onDismiss: () -> Unit,
+) {
+    val hk = LocalHisaabColors.current
+    val toast = LocalToastController.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isSelf = member.id == myMemberId
+    val cachedMe = remember(isSelf) {
+        if (isSelf) (context.applicationContext as? HisaabKitaabApp)?.sessionStore?.getCachedUser() else null
+    }
+
+    var avatarUrl by remember(member.id) { mutableStateOf(member.avatarUrl ?: cachedMe?.avatarUrl) }
+    var email by remember(member.id) {
+        mutableStateOf(
+            member.email?.takeIf { it.isNotBlank() }
+                ?: member.inviteEmail?.takeIf { it.isNotBlank() }
+                ?: cachedMe?.email?.takeIf { it.isNotBlank() }
+        )
+    }
+    var phoneNumber by remember(member.id) {
+        mutableStateOf(
+            member.phoneNumber?.takeIf { it.isNotBlank() }
+                ?: cachedMe?.phoneNumber?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    val initialCachedQrs = remember(groupId, member.id, isSelf) {
+        if (isSelf) cacheStore.getMyPaymentQrs() else cacheStore.getMemberPaymentQrs(groupId, member.id)
+    }
+    var qrs by remember(member.id) { mutableStateOf(initialCachedQrs.orEmpty()) }
+    val qrBytesMap = remember(member.id) {
+        mutableStateMapOf<String, ByteArray>().apply {
+            initialCachedQrs.orEmpty().forEach { qr ->
+                val key = if (isSelf) "my_${qr.method.uppercase()}" else "member_${member.id}_${qr.method.uppercase()}"
+                cacheStore.getQrImageBytes(key)?.let { put(qr.method.uppercase(), it) }
+            }
+        }
+    }
+    var loadingQrs by remember(member.id) { mutableStateOf(initialCachedQrs == null) }
+    var downloadingMethod by remember { mutableStateOf<String?>(null) }
+    var zoomedQr by remember { mutableStateOf<Pair<PaymentQrDto, Any>?>(null) }
+
+    LaunchedEffect(groupId, member.id, isSelf) {
+        try {
+            if (isSelf) {
+                val res = api.listMyPaymentQrs()
+                qrs = res.qrs
+                cacheStore.saveMyPaymentQrs(res.qrs)
+                for (qr in res.qrs) {
+                    val key = "my_${qr.method.uppercase()}"
+                    cacheStore.ensureQrImageCached(api, key, qr.updatedAt, qr.qrUrl)?.let {
+                        qrBytesMap[qr.method.uppercase()] = it
+                    }
+                }
+            } else {
+                val res = api.getMemberPaymentQrs(groupId, member.id)
+                qrs = res.qrs
+                res.avatarUrl?.takeIf { it.isNotBlank() }?.let { avatarUrl = it }
+                res.email?.takeIf { it.isNotBlank() }?.let { email = it }
+                res.phoneNumber?.takeIf { it.isNotBlank() }?.let { phoneNumber = it }
+                cacheStore.saveMemberPaymentQrs(groupId, member.id, res.qrs)
+                for (qr in res.qrs) {
+                    val key = "member_${member.id}_${qr.method.uppercase()}"
+                    cacheStore.ensureQrImageCached(api, key, qr.updatedAt, qr.qrUrl)?.let {
+                        qrBytesMap[qr.method.uppercase()] = it
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Keep cached profile & QRs if offline
+        } finally {
+            loadingQrs = false
+        }
+    }
+
+    fun copyToClipboard(label: String, value: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+        toast.show("$label copied", value, ToastKind.SUCCESS)
+    }
+
+    fun openDialer(phone: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phone)}"))
+            context.startActivity(intent)
+        }
+    }
+
+    fun openEmail(addr: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(addr)}"))
+            context.startActivity(intent)
+        }
+    }
+
+    fun downloadQr(qr: PaymentQrDto) {
+        val method = qr.method.uppercase()
+        if (downloadingMethod != null) return
+        val resolvedUrl = api.resolveAssetUrl(qr.qrUrl)
+        val cachedBytes = qrBytesMap[method]
+        if (resolvedUrl.isNullOrBlank() && cachedBytes == null) return
+        val label = if (method == "BANK" && !qr.bankName.isNullOrBlank()) qr.bankName else formatPaymentMethodLabel(method)
+        downloadingMethod = method
+        scope.launch {
+            val result = QrGallerySaver.saveQrToGallery(
+                context = context,
+                imageHttpClient = api.imageHttpClient,
+                qrImageUrl = resolvedUrl,
+                displayName = member.displayName,
+                methodLabel = label,
+                cachedBytes = cachedBytes,
+            )
+            downloadingMethod = null
+            if (result.isSuccess) {
+                toast.show("QR saved to Gallery", "${member.displayName}'s $label QR saved.", ToastKind.SUCCESS)
+            } else {
+                toast.show("Could not save QR", result.exceptionOrNull()?.message ?: "Please try again.", ToastKind.ERROR)
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .widthIn(max = 440.dp)
+                .fillMaxWidth(0.94f),
+        ) {
+            val compact = maxHeight < 530.dp
+            Surface(
+                color = hk.canvas,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight * (if (compact) 0.96f else 0.88f))
+                    .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Centered Crimson Hero Header
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF981926), Color(0xFF6D101A), Color(0xFF3D070E))
+                            )
+                        )
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MemberAvatar(
+                            name = member.displayName,
+                            avatarUrl = avatarUrl,
+                            size = 76.dp,
+                            ringColor = Color(0xFFF6D277),
+                        )
+                        Text(
+                            text = member.displayName,
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (isSelf) {
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(999.dp),
+                                ) {
+                                    Text(
+                                        text = "You",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            if (member.role == "ADMIN") {
+                                Surface(
+                                    color = Color(0xFFF6D277).copy(alpha = 0.24f),
+                                    shape = RoundedCornerShape(999.dp),
+                                ) {
+                                    Text(
+                                        text = "Admin",
+                                        color = Color(0xFFF6D277),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            if (member.status == "SHADOW") {
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(999.dp),
+                                ) {
+                                    Text(
+                                        text = "Guest",
+                                        color = Color(0xFFF6D277),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.28f),
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Text(
+                                    text = if (member.netBalance == 0L) "Settled" else CurrencyFormatter.format(member.netBalance, currencyCode, showSign = true),
+                                    fontFamily = JetBrainsMonoFamily,
+                                    color = when {
+                                        member.netBalance > 0L -> Color(0xFF6EE7B7)
+                                        member.netBalance < 0L -> Color(0xFFFDA4AF)
+                                        else -> Color.White.copy(alpha = 0.85f)
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Scrollable Profile Body (Contact Info + All Payment QRs)
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    // Contact Card (Phone & Email)
+                    Surface(
+                        color = hk.card,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, hk.border),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            val hasPhone = !phoneNumber.isNullOrBlank()
+                            val hasEmail = !email.isNullOrBlank()
+
+                            if (hasPhone) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { openDialer(phoneNumber!!) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(hk.settledSoft),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Phone,
+                                            contentDescription = null,
+                                            tint = hk.settledText,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Phone", fontSize = 11.sp, color = hk.inkMuted, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = phoneNumber!!,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = hk.inkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { copyToClipboard("Phone", phoneNumber!!) },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy phone", tint = hk.inkSecondary, modifier = Modifier.size(17.dp))
+                                    }
+                                }
+                            }
+
+                            if (hasPhone && hasEmail) {
+                                HorizontalDivider(color = hk.border.copy(alpha = 0.5f))
+                            }
+
+                            if (hasEmail) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { openEmail(email!!) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(hk.crimsonSoft),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Email,
+                                            contentDescription = null,
+                                            tint = hk.crimsonText,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Email", fontSize = 11.sp, color = hk.inkMuted, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = email!!,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = hk.inkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { copyToClipboard("Email", email!!) },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy email", tint = hk.inkSecondary, modifier = Modifier.size(17.dp))
+                                    }
+                                }
+                            }
+
+                            if (!hasPhone && !hasEmail) {
+                                Text(
+                                    text = "No contact details added yet.",
+                                    fontSize = 12.5.sp,
+                                    color = hk.inkMuted,
+                                    modifier = Modifier.padding(14.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // Payment QRs Section
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Payment QRs",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = hk.inkPrimary,
+                        )
+                        if (!loadingQrs && qrs.isNotEmpty()) {
+                            Text(
+                                text = "${qrs.size} available",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = hk.inkMuted,
+                            )
+                        }
+                    }
+
+                    when {
+                        loadingQrs -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 20.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = hk.crimson, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        qrs.isEmpty() -> {
+                            Surface(
+                                color = hk.card,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, hk.border),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = "${member.displayName} hasn't uploaded any payment QRs yet.",
+                                    fontSize = 12.5.sp,
+                                    color = hk.inkMuted,
+                                    modifier = Modifier.padding(14.dp),
+                                )
+                            }
+                        }
+                        else -> {
+                            qrs.forEach { qr ->
+                                val method = qr.method.uppercase()
+                                val model: Any? = qrBytesMap[method] ?: api.resolveAssetUrl(qr.qrUrl)
+                                val bankName = if (method == "BANK") qr.bankName?.takeIf { it.isNotBlank() } else null
+                                val title = bankName ?: formatPaymentMethodLabel(method)
+                                val isDownloadingThis = downloadingMethod == method
+
+                                Surface(
+                                    color = hk.card,
+                                    shape = RoundedCornerShape(18.dp),
+                                    border = BorderStroke(1.dp, hk.border),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(hk.cardAlt)
+                                                    .border(1.dp, hk.border.copy(alpha = 0.7f), RoundedCornerShape(10.dp)),
+                                            ) {
+                                                PaymentMethodLogo(method = method, bankName = bankName, size = 24.dp)
+                                            }
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = title,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = hk.inkPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (bankName != null) {
+                                                    Text(
+                                                        text = "Bank Transfer",
+                                                        fontSize = 11.sp,
+                                                        color = hk.inkMuted,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (model != null) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(Color.White)
+                                                    .border(1.dp, hk.border.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                                                    .clickable { zoomedQr = qr to model }
+                                                    .padding(10.dp),
+                                            ) {
+                                                AsyncImage(
+                                                    model = model,
+                                                    contentDescription = "$title QR",
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 150.dp, max = 200.dp),
+                                                )
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = { zoomedQr = qr to model },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, hk.border),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        containerColor = hk.cardAlt,
+                                                        contentColor = hk.inkPrimary,
+                                                    ),
+                                                    modifier = Modifier.weight(1f).height(40.dp),
+                                                ) {
+                                                    Icon(Icons.Rounded.QrCode2, null, tint = hk.crimsonText, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(5.dp))
+                                                    Text("Zoom", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                                Button(
+                                                    enabled = downloadingMethod == null,
+                                                    onClick = { downloadQr(qr) },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = hk.settled,
+                                                        contentColor = Color.White,
+                                                    ),
+                                                    modifier = Modifier.weight(1f).height(40.dp),
+                                                ) {
+                                                    if (isDownloadingThis) {
+                                                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
+                                                    } else {
+                                                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Text("Save QR", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+
+    // Full-screen QR Zoom Viewer
+    val activeZoom = zoomedQr
+    if (activeZoom != null) {
+        val (qr, model) = activeZoom
+        val method = qr.method.uppercase()
+        val bankName = if (method == "BANK") qr.bankName?.takeIf { it.isNotBlank() } else null
+        val label = bankName ?: formatPaymentMethodLabel(method)
+        Dialog(
+            onDismissRequest = { zoomedQr = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                color = hk.card,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 390.dp)
+                    .border(1.dp, hk.border, RoundedCornerShape(24.dp)),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(hk.cardAlt)
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PaymentMethodLogo(method = method, bankName = bankName, size = 24.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "${member.displayName}'s $label QR",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp,
+                                color = hk.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White)
+                            .border(1.dp, hk.border.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                            .padding(14.dp),
+                    ) {
+                        AsyncImage(
+                            model = model,
+                            contentDescription = "$label full QR",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 240.dp, max = 380.dp),
+                        )
+                    }
+                    HorizontalDivider(color = hk.border.copy(alpha = 0.6f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(hk.cardAlt)
+                            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        Button(
+                            onClick = { zoomedQr = null },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = hk.crimson, contentColor = Color.White),
+                        ) {
+                            Text("Close", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

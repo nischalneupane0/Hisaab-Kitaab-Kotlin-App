@@ -322,7 +322,8 @@ fun MemberAvatar(
             }
         }
     }
-    if (!resolvedAvatarUrl.isNullOrBlank()) {
+    var loadFailed by remember(resolvedAvatarUrl) { mutableStateOf(false) }
+    if (!resolvedAvatarUrl.isNullOrBlank() && !loadFailed) {
         val context = LocalContext.current
         val px = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(48) }
         val request = remember(resolvedAvatarUrl, px, photoFadeMs) {
@@ -337,6 +338,7 @@ fun MemberAvatar(
             model = request,
             contentDescription = name,
             contentScale = ContentScale.Crop,
+            onError = { loadFailed = true },
             modifier = Modifier
                 .size(size)
                 .clip(CircleShape)
@@ -386,9 +388,10 @@ fun AnimatedThemeIcon(
     size: Dp = 22.dp,
     sunColor: Color = Color(0xFFD97706),
     moonColor: Color = Color(0xFFF6D277),
+    progressOverride: Float? = null,
     modifier: Modifier = Modifier,
 ) {
-    val progress by animateFloatAsState(
+    val animatedProgress by animateFloatAsState(
         targetValue = if (isDark) 1f else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -396,11 +399,17 @@ fun AnimatedThemeIcon(
         ),
         label = "themeIconProgress",
     )
-    val iconColor by animateColorAsState(
+    val animatedColor by animateColorAsState(
         targetValue = if (isDark) moonColor else sunColor,
         animationSpec = tween(460, easing = FastOutSlowInEasing),
         label = "themeIconColor",
     )
+    val effectiveProgress = (progressOverride ?: animatedProgress).coerceIn(0f, 1f)
+    val iconColor = if (progressOverride != null) {
+        lerp(sunColor, moonColor, effectiveProgress)
+    } else {
+        animatedColor
+    }
 
     Canvas(
         modifier = modifier
@@ -411,7 +420,7 @@ fun AnimatedThemeIcon(
         val h = this.size.height
         val cx = w / 2f
         val cy = h / 2f
-        val clamped = progress.coerceIn(0f, 1f)
+        val clamped = effectiveProgress
 
         // Core disc grows slightly when becoming the crescent moon
         val discRadius = w * (0.23f + 0.13f * clamped)
@@ -618,6 +627,7 @@ fun AnimatedThemeSwitch(
                 size = 18.dp,
                 sunColor = Color(0xFFD97706),
                 moonColor = Color(0xFFF6D277),
+                progressOverride = fraction,
             )
         }
     }

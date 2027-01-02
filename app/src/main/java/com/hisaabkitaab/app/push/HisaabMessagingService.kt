@@ -191,13 +191,14 @@ class HisaabMessagingService : FirebaseMessagingService() {
         fallbackLabel: String,
     ): Bitmap {
         val sizePx = (48 * resources.displayMetrics.density).toInt().coerceIn(96, 192)
-        if (!avatarUrl.isNullOrBlank() && SecurityValidators.isHttpsUrl(avatarUrl)) {
+        val resolvedUrl = app.apiClient.resolveAssetUrl(avatarUrl)
+        if (!resolvedUrl.isNullOrBlank() && SecurityValidators.isHttpsUrl(resolvedUrl)) {
             val downloaded = runCatching {
                 val quickClient = app.apiClient.imageHttpClient.newBuilder()
                     .connectTimeout(2500, TimeUnit.MILLISECONDS)
                     .readTimeout(2500, TimeUnit.MILLISECONDS)
                     .build()
-                val req = Request.Builder().url(avatarUrl).get().build()
+                val req = Request.Builder().url(resolvedUrl).get().build()
                 quickClient.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) return@use null
                     val body = res.body ?: return@use null
